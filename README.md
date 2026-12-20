@@ -20,6 +20,7 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 - **No cloud, no account.** Photos go straight from phone to PC over your own Wi-Fi and never touch the internet.
 - **Full quality.** No email compression or attachment limits, and videos work too.
 - **Built for big batches.** Send thousands of photos or multi-GB videos at once. Up to 6 files go at a time over reused connections, uploads stream straight to disk, and they retry on their own if the Wi-Fi drops.
+- **Thousands of photos, no selecting.** Plug the phone in with a USB cable and click **Import everything**: every photo and video in the camera roll is copied, and re-runs copy only what's new. Or, on an iPhone, set up the **Send to PC** Shortcut once and it sends your whole library over Wi-Fi, up to 5,000 per run.
 - **Only sends what's new.** The phone page shows when you last synced. Select everything since then (or your whole camera roll): the phone asks the PC which photos it already has and sends only the new ones, saying "Sending the 37 new ones".
 - **PC to phone, too.** Pick files, or just drag them onto the window, and they appear in a **From your PC** grid on the phone page, ready to save.
 - **Text and links, both ways.** Send a link or note from the phone and it lands on your PC's clipboard; press **Ctrl+V** in the app to send your PC's clipboard to the phone.
@@ -46,6 +47,12 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 - **iPhone, one-tap Save to Photos:** tap **Turn on** on the phone page once (see below). After that, tap a photo → **Save to Photos**, or **Save all**, then choose **Save Image** / **Save Video** in the share sheet. Save all goes in batches of up to 20.
 - **iPhone, without turning it on:** tap a photo, then tap and hold it and choose **Save to Photos**. **⬇ Download** and **Save all** save to the Files app instead.
 - **To stop sharing:** click the pink count badge on **Send to phone**. Nothing is deleted.
+
+### Moving a whole camera roll (thousands of photos)
+
+**Over a USB cable (iPhone or Android):** right-click the window → **Import from phone (USB)…** (or click **🔌 USB import** above the gallery). Plug in the phone and unlock it; on an iPhone tap **Trust**, on Android pick **File transfer** in the USB notification. Click **Import everything**. Every photo and video in the phone's camera roll (its `DCIM` folder) is copied to your photos folder, through the same duplicate check, date folders and HEIC to JPG as Wi-Fi transfers. Nothing on the phone changes. Run it again any time: only new photos are copied, and if the phone locks or the cable slips, it carries on where it left off. Cameras and memory cards with a `DCIM` folder work too. On an iPhone, **Settings → Photos → Transfer to Mac or PC → Keep Originals** makes it faster.
+
+**Over Wi-Fi with an iPhone Shortcut:** on the phone page, open **⚡ Send your whole library (Shortcut)** and follow the 8 steps (about 3 minutes, once). The page gives you this phone's own Shortcut link. Each run sends up to 5,000 photos and videos it hasn't sent yet, oldest first, with no selecting; the PC remembers how far each phone has got. (Apple only lets signed Shortcuts be shared, so for now it's built by hand from the guide.)
 
 **Text and links:** on the phone, open **Send text or a link to your PC**; it's copied to the PC's clipboard (links can be opened from the feed). To go the other way, copy something on the PC and press **Ctrl+V** in the app (or **Send to phone → Clipboard text**); the phone shows it with **Copy** and **Open** buttons.
 
@@ -83,6 +90,8 @@ iPhones can't send files to Windows or Linux PCs over Bluetooth. iOS has no Blue
 
 - The app only listens on your local network.
 - A random key is built into the QR code and kept between launches, so your phone's bookmark keeps working. Requests without that key are rejected, so another device on the network can't send you files, or see what you're sharing, unless it has scanned your code. **Settings → New link** makes a fresh key and disconnects every phone.
+- The iPhone Shortcut link contains the same key (plus the phone's own id), so **New link** turns it off too.
+- USB import only reads from the phone; it never changes or deletes anything on it.
 - **Send to phone** only shares the exact files and text you choose, and only until you clear them or quit the app.
 - The only internet request the app makes is a check of this repo's latest release on GitHub, at launch and then every 15 minutes. Nothing about you or your photos is sent.
 - Filenames are cleaned up so an upload can't write outside the folder you chose.
@@ -129,6 +138,7 @@ To redraw the logo after changing its design: `python tools/make_logo.py`.
 | `shuttershuttle/winextras.py` | Windows-only bits: drag-and-drop, start with Windows, noticing a locked screen |
 | `shuttershuttle/tls.py` | Makes and renews the PC's own HTTPS certificate, so iPhone Safari can offer Save to Photos |
 | `shuttershuttle/updater.py` | Asks GitHub for the latest release and, if you agree, downloads the new `.exe`, swaps it in and restarts |
+| `shuttershuttle/usb_import.py` | Import over a USB cable: finds phones, cameras and cards with a `DCIM` folder through the Windows Shell, copies each file and files it like an upload. `ShutterShuttle.exe --list-devices` writes what it can see to the log |
 | `shuttershuttle/history.py` | The transfer log (`history.jsonl`) and the searchable History window |
 | `shuttershuttle/theme.py` | Light and dark colour palettes, swapped live |
 | `shuttershuttle/i18n.py`, `shuttershuttle/locales/` | Translations: one file per language for the app and the phone page. To add a language, copy `locales/es.py` and list it in `locales/__init__.py` |

@@ -22,7 +22,9 @@ def _config_dir() -> str:
 CONFIG_PATH = os.path.join(_config_dir(), "config.json")
 LOG_PATH = os.path.join(_config_dir(), "shuttershuttle.log")
 LEDGER_PATH = os.path.join(_config_dir(), "received.jsonl")   # what arrived, so re-sends are skipped
-HISTORY_PATH = os.path.join(_config_dir(), "history.jsonl")   # everything that came and went, for the History window
+HISTORY_PATH = os.path.join(_config_dir(), "history.jsonl")
+SHORTCUT_PATH = os.path.join(_config_dir(), "shortcut_sync.json")   # how far each iPhone's Shortcut has got
+SHORTCUT_PATH = os.path.join(_config_dir(), "shortcut_sync.json")   # how far each iPhone's Shortcut has got   # everything that came and went, for the History window
 
 
 def default_folder() -> str:

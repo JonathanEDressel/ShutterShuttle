@@ -27,6 +27,7 @@ from .server import ShuttleServer
 from .settings_panel import SettingsPanel
 from .tray import Tray
 from .update_dialog import UpdateDialog
+from .usb_import import ImportWindow, UsbImporter
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
@@ -223,6 +224,8 @@ class App:
             messagebox.showerror(config.APP_NAME, _("Couldn't start the receiver:\n{error}", error=exc))
             raise SystemExit(1)
 
+        self.usb = UsbImporter(self.server, lambda u: self.events.put({"type": "ui", "action": "usb", "update": u}))
+        self.import_win: ImportWindow | None = None
         self._setup_window()
         self._draw_scene()
         self._refresh_qr()
@@ -427,6 +430,12 @@ class App:
         self._clickable("histlink", self._open_history)
         c.tag_bind("histlink", "<Enter>", lambda _e: c.itemconfigure(hist, fill=DEEP), add="+")
         c.tag_bind("histlink", "<Leave>", lambda _e: c.itemconfigure(hist, fill=ACCENT_DARK), add="+")
+        hx1 = c.bbox(hist)[0] / self.scale
+        usb = c.create_text(p(hx1 - 14), p(gy1 + 13), text=_("🔌 USB import"), anchor="e", font=(FONT, 8, "bold"),
+                            fill=ACCENT_DARK, tags="usblink")
+        self._clickable("usblink", self._open_import)
+        c.tag_bind("usblink", "<Enter>", lambda _e: c.itemconfigure(usb, fill=DEEP), add="+")
+        c.tag_bind("usblink", "<Leave>", lambda _e: c.itemconfigure(usb, fill=ACCENT_DARK), add="+")
         self.gal_empty = c.create_text(
             p((gx1 + gx2) / 2), p(gy1 + 56), font=(FONT, 9), fill=MUTED,
             text=_("Photos you receive will show up here  ·  drop files on this window to send them to your phone"))
@@ -893,6 +902,7 @@ class App:
         m.add_command(label=_("🗂  Change photos folder…"), command=self._choose_folder)
         m.add_command(label=_("🔗  Copy phone link"), command=self._copy_link)
         m.add_command(label=_("🕘  History"), command=self._open_history)
+        m.add_command(label=_("🔌  Import from phone (USB)…"), command=self._open_import)
         m.add_separator()
         m.add_command(label=_("⚙  Settings"), command=self._open_settings)
         m.add_command(label=_("✨  Check for updates"), command=self._check_updates_from_menu)
@@ -967,8 +977,9 @@ class App:
         """Redraw the whole window in the new theme or language, keeping what it was showing."""
         reopen_settings = bool(self.settings_win and self.settings_win.exists())
         reopen_history = bool(self.history_win and self.history_win.exists())
+        reopen_import = bool(self.import_win and self.import_win.exists())
         for win in (self.settings_win and self.settings_win.win, self.history_win and self.history_win.win,
-                    self.support_win):
+                    self.support_win, self.import_win and self.import_win.win):
             try:
                 if win is not None and win.winfo_exists():
                     win.destroy()
@@ -1007,6 +1018,8 @@ class App:
             self.root.after(50, lambda: setattr(self, "settings_win", SettingsPanel(self, fade=False)))
         if reopen_history:
             self.root.after(80, self._open_history)
+        if reopen_import:
+            self.root.after(110, self._open_import)
 
     def set_autostart(self, value: bool):
         try:
@@ -1023,6 +1036,27 @@ class App:
         self._toast(_("New link made. Scan again on your phone"))
 
     # ---- history -----------------------------------------------------------------------------
+    def _open_import(self) -> None:
+        self._close_menu()
+        if self.import_win and self.import_win.exists():
+            self.import_win.lift()
+            return
+        self.import_win = ImportWindow(self)
+
+    def open_folder(self) -> None:
+        reveal(self.server.folder)
+
+    def _usb_update(self, update: dict) -> None:
+        if self.import_win and self.import_win.exists():
+            self.import_win.render(self.usb.state, self.usb.devices)
+        phase = update.get("phase")
+        if phase in ("done", "stopped") and "new" in update:
+            n = update.get("new", 0)
+            msg = plural(n, "1 new photo imported", "{n} new photos imported") if n else _("Nothing new on the phone")
+            self._toast(msg)
+            if not self._window_in_view():
+                self.tray.notify("ShutterShuttle", msg)
+
     def _open_history(self) -> None:
         self._close_menu()
         if self.history_win and self.history_win.exists():
@@ -1296,7 +1330,7 @@ class App:
                     phone = ev.get("phone", "")
                     who = f"  ·  {shorten(phone, 18)}" if phone else ""
                     feed.append((f"✓  {shorten(name, 24)}  ·  {human_size(ev.get('size', 0))}{who}", INK, ev.get("path")))
-                    if ev.get("path"):
+                    if ev.get("path") and self.thumb_jobs.qsize() < 8:   # a big import: only the latest few
                         self.thumb_jobs.put((ev["path"], phone, ev.get("size", 0)))
                     history.record("in", "file", name=name, size=ev.get("size", 0), phone=phone,
                                    path=ev.get("path", ""))
@@ -1390,6 +1424,12 @@ class App:
         elif action == "history":
             self._show_window()
             self.root.after(150, self._open_history)
+        elif action == "usb":
+            if "update" in ev:
+                self._usb_update(ev["update"])
+            else:                                    # from the tray menu
+                self._show_window()
+                self.root.after(150, self._open_import)
 
     def _got_text(self, ev: dict):
         text, phone = ev["text"], ev.get("phone") or _("your phone")
@@ -1514,6 +1554,10 @@ def main() -> None:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShutterShuttle.App")  # own taskbar icon
         except Exception:  # noqa: BLE001
             pass
+    if "--list-devices" in sys.argv:          # troubleshooting: what USB import can see, written to the log
+        from .usb_import import list_devices
+        log("USB devices with photos: " + (", ".join(list_devices()) or "none"))
+        return
     if _wake_running_copy():
         return
     root = tk.Tk()

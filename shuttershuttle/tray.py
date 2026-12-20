@@ -31,6 +31,7 @@ class Tray:
             item("Send clipboard text to phone", "send_clipboard"),
             item("Open photos folder", "open_folder"),
             item("History", "history"),
+            item("Import from phone (USB)…", "usb"),
             pystray.Menu.SEPARATOR,
             item("Settings", "settings"),
             item("Check for updates", "check_updates"),

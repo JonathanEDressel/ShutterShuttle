@@ -20,6 +20,37 @@ HEIC_EXTS = {".heic", ".heif"}
 _QT_EPOCH = datetime.datetime(1904, 1, 1, tzinfo=datetime.timezone.utc)
 
 
+_MAGIC = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG", ".png"), (b"GIF8", ".gif"))
+_FTYP = {b"heic": ".heic", b"heix": ".heic", b"mif1": ".heic", b"msf1": ".heic", b"hevc": ".heic",
+         b"qt  ": ".mov", b"isom": ".mp4", b"mp41": ".mp4", b"mp42": ".mp4", b"M4V ": ".m4v", b"avc1": ".mp4"}
+
+
+KNOWN_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".mov", ".mp4", ".m4v"}
+
+
+def parse_taken(text: str) -> float:
+    """"2026-12-01T10:22:33" (local time, as the Shortcut sends it) -> timestamp, or 0."""
+    try:
+        return datetime.datetime.strptime(text[:19].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S").timestamp()
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def sniff_ext(path: str) -> str | None:
+    """What a file really is, from its first bytes (iOS sometimes hands over a JPEG named .heic)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return None
+    for magic, ext in _MAGIC:
+        if head.startswith(magic):
+            return ext
+    if head[4:8] == b"ftyp":
+        return _FTYP.get(head[8:12])
+    return None
+
+
 def kind(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
     return "photo" if ext in PHOTO_EXTS else "video" if ext in VIDEO_EXTS else "file"

@@ -216,6 +216,16 @@ PHONE_PAGE = r"""<!doctype html>
   .lastsync[hidden] { display:none; }
   .lastsync b { color:var(--ink); }
   .lastsync .lsico { font-size:22px; }
+  .shortcut .body { padding:0 16px 16px; font-size:13.5px; color:var(--muted); line-height:1.5; }
+  .shortcut ol { margin:12px 0 0; padding:0; list-style:none; counter-reset:sc; }
+  .shortcut li { counter-increment:sc; display:flex; align-items:flex-start; gap:10px; margin:0 0 10px; padding:0;
+                 background:none; box-shadow:none; border-radius:0; animation:none; }
+  .shortcut li::before { content:counter(sc); flex:none; width:22px; height:22px; margin-top:1px; border-radius:50%;
+                         background:#F59E0B; color:#1C1917; font-weight:800; font-size:12px; display:grid; place-items:center; }
+  .shortcut b { color:var(--ink); }
+  .shortcut code { background:var(--track); color:var(--ink); border-radius:6px; padding:1px 5px; font-size:12.5px; white-space:nowrap; }
+  .shortcut .cp { display:block; width:100%; margin:10px 0 4px; padding:11px; border:0; border-radius:12px; font-weight:800;
+                  font-size:15px; background:#F59E0B; color:#1C1917; box-shadow:0 3px 0 #D97706; }
   .speedtip { color:var(--muted); font-size:12.5px; line-height:1.45; text-align:center; margin:14px 8px 4px; }
   .speedtip b { color:var(--ink); }
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
@@ -270,6 +280,24 @@ PHONE_PAGE = r"""<!doctype html>
     <input id="files" type="file" multiple accept="image/*,video/*">
   </label>
   <p class="speedtip" id="speedTip" hidden>⚡ <b>Big batch?</b> In the photo picker, tap <b>Options</b> and pick <b>Current</b>. Your iPhone skips converting each photo, so sending starts sooner.</p>
+
+  <details class="textbox shortcut" id="scBox" hidden>
+    <summary>⚡ Send your whole library (Shortcut)</summary>
+    <div class="body">
+      <p>No selecting: one run of an Apple Shortcut sends up to 5,000 photos and videos you haven't sent yet, oldest first. Run it again until nothing's left. Set it up once, in about 3 minutes:</p>
+      <button class="cp" id="scCopy">📋 Copy your Shortcut link</button>
+      <ol>
+        <li><span>Open <b>Shortcuts</b> → <b>+</b>. Add <b>Text</b> and paste your link.</span></li>
+        <li><span>Add <b>Repeat</b> and set it to <b>25</b> times. Put the next steps inside it.</span></li>
+        <li><span>Add <b>Get Contents of URL</b>. Tap the address, pick <b>Text</b>, then type <code>/since</code> right after it.</span></li>
+        <li><span>Add <b>Get Dates from Input</b>.</span></li>
+        <li><span>Add <b>Find Photos</b> → <b>Add Filter</b>: <b>Date Taken</b> · <b>is after</b> · <b>Dates</b>. Sort by <b>Date Taken</b>, <b>Oldest First</b>, turn on <b>Limit</b> and set <b>200</b>.</span></li>
+        <li><span>Add <b>Repeat with Each</b>. Inside it, add <b>Get Contents of URL</b> with this address: <b>Text</b>, <code>/up?name=</code>, <b>Repeat Item</b> → <b>Name</b>, <code>.</code>, <b>Repeat Item</b> → <b>File Extension</b>, <code>&amp;taken=</code>, <b>Repeat Item</b> → <b>Date Taken</b> (tap it: <b>Custom</b> format <code>yyyy-MM-dd'T'HH:mm:ss</code>).</span></li>
+        <li><span>On that step tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>File</b> → <b>Repeat Item</b>.</span></li>
+        <li><span>Name it <b>Send to PC</b>. Run it whenever ShutterShuttle is open on your PC.</span></li>
+      </ol>
+    </div>
+  </details>
 
   <details class="textbox" id="textbox">
     <summary>💬 Send text or a link to your PC</summary>
@@ -376,7 +404,12 @@ if (TLS && IOS && location.protocol === "http:") {
 // Up to 6 files at a time (the browser's limit per site), but only 3 big videos at once.
 const MAX_PARALLEL = 6, MAX_BIG = 3, BIG = 20 * 1048576, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
 const $ = id => document.getElementById(id);
-if (IOS) $("speedTip").hidden = false;
+if (IOS) { $("speedTip").hidden = false; $("scBox").hidden = false; }
+// The Shortcut's own link: this phone's id and name are part of it, so the PC knows how far this phone has got.
+const shortcutUrl = () => "http://" + location.host + "/sc/" + encodeURIComponent(key) + "/" + encodeURIComponent(devId) + "/" + encodeURIComponent(devName);
+$("scCopy").onclick = () => copyText(shortcutUrl()).then(() => {
+  const b = $("scCopy"); b.textContent = T("Copied ✓"); bump(b); setTimeout(() => { b.textContent = T("📋 Copy your Shortcut link"); }, 1500);
+});
 if (ANDROID) $("inTip").innerHTML = T("Tap a photo, then <b>⬇ Download</b>. Downloads show up in your gallery, in the <b>Download</b> folder.");
 const input = $("files"), list = $("list"), summary = $("summary"), detail = $("detail"), pctEl = $("pct"),
       fill = $("fill"), rider = $("rider"), goal = $("goal"), retryBtn = $("retry"), pickText = $("pickText");

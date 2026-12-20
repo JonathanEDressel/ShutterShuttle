@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import config, i18n, media
 from .phone_page import PHONE_PAGE
@@ -155,6 +155,14 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._authorized(qs):
                 return self._send(403, b"Expired link", "text/plain")
             return self._serve_outgoing(url.path[5:], download=qs.get("dl") == ["1"], qs=qs)
+        if url.path.startswith("/sc/"):
+            sc = self._shortcut(url.path)
+            if sc is None:
+                return self._send(403, b"Expired link", "text/plain")
+            _qs, dev, action = sc
+            if action == "since":
+                return self._send(200, self.server.app.shortcut_since(dev).encode(), "text/plain")
+            return self._send(404, b"Not found", "text/plain")
         if url.path == "/manifest.webmanifest":
             return self._send(200, _MANIFEST, "application/manifest+json")
         if url.path in _PUBLIC_IMAGES:
@@ -223,6 +231,25 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         qs = parse_qs(url.query)
+        if url.path.startswith("/sc/"):                       # a photo from the iPhone Shortcut
+            sc = self._shortcut(url.path)
+            if sc is None:
+                return self._send_json(403, {"error": "Expired link. Copy the Shortcut link again."})
+            sc_qs, dev, action = sc
+            if action != "up":
+                return self._send(404, b"Not found", "text/plain")
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                return self._send_json(411, {"error": "Content-Length required"})
+            taken = qs.get("taken", [""])[0][:19]
+            sc_qs["name"] = qs.get("name", ["photo"])
+            mtime = media.parse_taken(taken)
+            sc_qs["mtime"] = [str(int(mtime * 1000))] if mtime else ["0"]
+            kind = self._upload(sc_qs, length, sniff=True)
+            if kind and taken:
+                self.server.app.shortcut_mark(dev, taken)
+            return None
         if url.path not in ("/upload", "/check", "/saved", "/text"):
             return self._send(404, b"Not found", "text/plain")
         if not self._authorized(qs):
@@ -281,7 +308,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.app.emit("text", text=text, phone=self.server.app.phone_name(qs))
         self._send_json(200, {"ok": True})
 
-    def _upload(self, qs: dict, remaining: int) -> None:
+    def _shortcut(self, path: str):
+        """/sc/<key>/<phone id>/<phone name>/<action> -> (query-like dict, phone id, action), or None if the key is wrong."""
+        parts = path.split("/")
+        if len(parts) != 6:
+            return None
+        _empty, _sc, key, dev, name, action = parts
+        qs = {"k": [unquote(key)], "dev": [unquote(dev)[:40]], "devname": [unquote(name) or "iPhone"]}
+        if not self._authorized(qs):
+            return None
+        return qs, qs["dev"][0], action
+
+    def _upload(self, qs: dict, remaining: int, sniff: bool = False) -> str | None:
+        """Receive one file. Returns "saved" or "duplicate", or None if it failed."""
         app = self.server.app
         name = safe_filename(qs.get("name", [""])[0])
         phone = app.phone_name(qs)
@@ -326,6 +365,11 @@ class _Handler(BaseHTTPRequestHandler):
                         app.emit("progress", id=upload_id, received=received)
             if remaining:
                 raise ConnectionError("upload was interrupted")
+            if sniff:      # the Shortcut doesn't always know the real type: trust the bytes
+                real = media.sniff_ext(tmp)
+                stem, ext = os.path.splitext(name)
+                if real and ext.lower() not in (real, ".jpeg" if real == ".jpg" else real, ".heif" if real == ".heic" else real):
+                    name = (stem if ext.lower() in media.KNOWN_EXTS or not ext else name) + real.upper()
             path, duplicate = app.commit(tmp, name, received, digest.hexdigest(), mtime, phone)
         except Exception as exc:  # noqa: BLE001 - report anything back to the phone and the GUI
             try:
@@ -337,11 +381,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(500, {"error": str(exc)})
             except OSError:
                 pass
-            return
+            return None
 
         kind = "duplicate" if duplicate else "saved"
         app.emit(kind, id=upload_id, name=os.path.basename(path), path=path, size=received, phone=phone)
         self._send_json(200, {"status": kind, "name": os.path.basename(path)})
+        return kind
 
 
 class ShuttleServer:
@@ -416,6 +461,53 @@ class ShuttleServer:
             if is_new or changed:
                 self.emit("phone", id=pid, name=name, new=is_new)
         return name
+
+    # ---- the iPhone Shortcut: remember how far each phone has got ------------------------
+    def _shortcut_state(self) -> dict:
+        try:
+            with open(config.SHORTCUT_PATH, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def shortcut_since(self, dev: str) -> str:
+        """The Shortcut asks for photos taken after this. One second early, so photos taken in the same second as
+        the last one aren't missed (a repeat is recognised and skipped)."""
+        with self._lock:
+            last = self._shortcut_state().get(dev, "")
+        t = media.parse_taken(last)
+        if not t:
+            return "2000-01-01T00:00:00"
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t - 1))
+
+    def shortcut_mark(self, dev: str, taken: str) -> None:
+        with self._lock:
+            state = self._shortcut_state()
+            if taken > state.get(dev, ""):          # "yyyy-MM-ddTHH:mm:ss" sorts by time
+                state[dev] = taken
+                try:
+                    tmp = config.SHORTCUT_PATH + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(state, f)
+                    os.replace(tmp, config.SHORTCUT_PATH)
+                except OSError:
+                    pass
+
+    # ---- USB import: file a photo copied off a phone like any upload ----------------------
+    def ingest(self, src: str, name: str, mtime: float, phone: str) -> tuple[str, bool]:
+        """src is a finished copy in the staging folder (same drive as the photos folder)."""
+        name = safe_filename(name)
+        upload_id = next(self.ids)
+        size = os.path.getsize(src)
+        self.emit("receiving", id=upload_id, name=name, size=size, phone=phone)
+        try:
+            path, duplicate = self.commit(src, name, size, _sha256_of(src), mtime, phone)
+        except Exception as exc:
+            self.emit("error", id=upload_id, name=name, message=str(exc))
+            raise
+        self.emit("duplicate" if duplicate else "saved", id=upload_id, name=os.path.basename(path), path=path,
+                  size=size, phone=phone)
+        return path, duplicate
 
     # ---- PC -> phone ----------------------------------------------------------------------
     def share(self, paths) -> int:
