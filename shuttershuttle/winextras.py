@@ -20,6 +20,9 @@ if IS_WINDOWS:
     _WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
     _user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
     _user32.CallWindowProcW.restype = ctypes.c_ssize_t
+    _user32.GetParent.argtypes = [wt.HWND]
+    _user32.GetParent.restype = wt.HWND
+    _user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
     _user32.GetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int]
     _user32.GetWindowLongPtrW.restype = ctypes.c_void_p
     _user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_void_p]
@@ -39,6 +42,62 @@ def screen_locked() -> bool:
         return True
     _user32.CloseDesktop(desk)
     return False
+
+
+def set_dark_titlebar(widget, dark: bool) -> None:
+    """Match the window's title bar to the app theme (Windows 10 20H1+ / 11). Harmless elsewhere."""
+    if not IS_WINDOWS:
+        return
+    try:
+        hwnd = _user32.GetParent(widget.winfo_id()) or widget.winfo_id()
+        value = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):   # DWMWA_USE_IMMERSIVE_DARK_MODE (newer, then older builds)
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(value), 4) == 0:
+                break
+        # SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED: repaint the frame now
+        _user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
+    except Exception:  # noqa: BLE001 - purely cosmetic
+        pass
+
+
+def system_dark_mode() -> bool:
+    """Does the OS want dark apps? (Windows: Settings > Personalization > Colors; macOS: Appearance.)"""
+    if IS_WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+        except OSError:
+            return False
+    if sys.platform == "darwin":
+        import subprocess
+        try:
+            out = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True,
+                                 timeout=2)
+            return "dark" in out.stdout.lower()
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def system_language() -> str:
+    """Two-letter UI language of the OS, e.g. "en" or "es"."""
+    if IS_WINDOWS:
+        try:
+            import locale
+            lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+            return (locale.windows_locale.get(lang_id) or "en")[:2].lower()
+        except Exception:  # noqa: BLE001
+            return "en"
+    import locale
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        if os.environ.get(var):
+            return os.environ[var][:2].lower()
+    try:
+        return (locale.getlocale()[0] or "en")[:2].lower()
+    except Exception:  # noqa: BLE001
+        return "en"
 
 
 class FileDrop:

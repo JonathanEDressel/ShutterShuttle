@@ -6,11 +6,13 @@ On the secure (https) version of the page, iPhone Safari also allows "Save to Ph
 """
 
 PHONE_PAGE = r"""<!doctype html>
-<html lang="en">
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#FFF3E0">
+<meta name="theme-color" content="#FFF3E0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17130F" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <title>ShutterShuttle</title>
 <link rel="icon" href="/logo.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -89,7 +91,7 @@ PHONE_PAGE = r"""<!doctype html>
   @keyframes pop { 50% { transform:scale(1.18); } }
 
   .retry { display:none; margin-top:14px; width:100%; padding:14px; border-radius:16px; border:2px solid var(--bad);
-           background:#fff; color:var(--bad); font-size:16px; font-weight:700; }
+           background:var(--card); color:var(--bad); font-size:16px; font-weight:700; }
 
   /* Recent files */
   ul { list-style:none; padding:0; margin:16px 0 0; }
@@ -175,7 +177,7 @@ PHONE_PAGE = r"""<!doctype html>
 
   .sub .me { color:var(--accent-dark); font-weight:700; border-bottom:1.5px dashed #FBBF24; cursor:pointer; }
   .pin { position:relative; display:flex; gap:12px; align-items:center; margin-top:18px; padding:12px 40px 12px 14px; border-radius:16px;
-         background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.06); font-size:13.5px; color:var(--muted); line-height:1.4; animation:dropin .5s ease; }
+         background:var(--card); box-shadow:0 1px 3px rgba(0,0,0,.06); font-size:13.5px; color:var(--muted); line-height:1.4; animation:dropin .5s ease; }
   .pin[hidden] { display:none; }
   .pin .pinico { font-size:26px; animation:wiggle 5s ease-in-out infinite; }
   .pin b { color:var(--ink); }
@@ -199,8 +201,34 @@ PHONE_PAGE = r"""<!doctype html>
   .note button, .note a { border:0; border-radius:10px; padding:8px 14px; font-weight:800; font-size:14px; background:#fff; color:#1D4ED8;
                           text-decoration:none; box-shadow:0 1px 2px rgba(0,0,0,.08); }
 
+  .sharelink { display:flex; gap:12px; align-items:center; margin-top:14px; padding:12px 14px; border-radius:16px;
+               background:var(--card); box-shadow:0 1px 3px rgba(0,0,0,.06); font-size:13.5px; color:var(--muted); line-height:1.4; }
+  .sharelink .slico { font-size:26px; animation:bob 3.4s ease-in-out infinite; }
+  .sharelink b { display:block; color:var(--ink); font-size:14.5px; }
+  .sharelink .slbtns { display:flex; flex-direction:column; gap:6px; flex:none; }
+  .sharelink button { border:0; border-radius:10px; padding:8px 12px; font-weight:800; font-size:13.5px; white-space:nowrap; }
+  .sharelink .go { background:linear-gradient(180deg,#4ADE80,var(--ok)); color:#fff; box-shadow:0 3px 0 #15803D; }
+  .sharelink .go:active { transform:translateY(2px); box-shadow:0 1px 0 #15803D; }
+  .sharelink .cp { background:#FEF3C7; color:var(--accent-dark); }
+  .speedtip { color:var(--muted); font-size:12.5px; line-height:1.45; text-align:center; margin:14px 8px 4px; }
+  .speedtip b { color:var(--ink); }
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
   #confetti { position:fixed; inset:0; pointer-events:none; width:100%; height:100%; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17130F; --card:#231D17; --ink:#F3ECE2; --muted:#A39A8E; --track:#3A3027; --accent-dark:#F59E0B; }
+    body { background:radial-gradient(120% 60% at 50% -10%, #3B2A12 0%, rgba(59,42,18,0) 60%), var(--bg); }
+    .hello div, li, .stage, .inbox, .pin, .textbox, .sharelink { box-shadow:none; }
+    .chip { background:#14361F; } .chip.dup { background:#2D251E; } .chip.bad { background:#3B1A1A; }
+    .retry { background:var(--card); }
+    .ico { background:#3A2E18; } li.ok .ico { background:#14361F; } li.bad .ico { background:#3B1A1A; }
+    .inbox { border-color:#5E4B33; }
+    .tile { background:#2D251E; } .more, .sharelink .cp { background:#2D251E; color:#FBBF24; }
+    .cta { background:linear-gradient(120deg,#2A1F14,#2E1A26); border-color:#9D3D6B; }
+    .sheet p { color:#C9C0B4; }
+    .textbox textarea { background:#1B1612; color:var(--ink); }
+    .note { background:#152238; } .note button, .note a { background:#1F3150; color:#93C5FD; box-shadow:none; }
+    .sub .me { border-color:#B45309; }
+  }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
@@ -230,6 +258,7 @@ PHONE_PAGE = r"""<!doctype html>
   <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
     <input id="files" type="file" multiple accept="image/*,video/*">
   </label>
+  <p class="speedtip" id="speedTip" hidden>⚡ <b>Big batch?</b> In the photo picker, tap <b>Options</b> and pick <b>Current</b>. Your iPhone skips converting each photo, so sending starts sooner.</p>
 
   <details class="textbox" id="textbox">
     <summary>💬 Send text or a link to your PC</summary>
@@ -243,6 +272,12 @@ PHONE_PAGE = r"""<!doctype html>
     <span class="pinico">📌</span>
     <span>Add this page to your <b>Home Screen</b> so it's one tap away next time: tap <b>Share</b> → <b>Add to Home Screen</b>.</span>
     <button class="x" id="pinX" aria-label="Dismiss">✕</button>
+  </div>
+
+  <div class="sharelink" id="shareCard">
+    <span class="slico">📲</span>
+    <span><b>Not near the PC?</b>Text this link to yourself or someone else. It opens without scanning, on the same Wi-Fi as the PC.</span>
+    <span class="slbtns"><button class="go" id="slText">💬 Text it</button><button class="cp" id="slCopy">📋 Copy link</button></span>
   </div>
 
   <div class="hello">
@@ -293,6 +328,8 @@ PHONE_PAGE = r"""<!doctype html>
   <canvas id="confetti"></canvas>
 
 <script>
+const L = {{STRINGS}};                                            // this phone's language (empty = English)
+const T = (s, v) => { let r = L[s] || s; if (v) for (const k in v) r = r.split("{" + k + "}").join(v[k]); return r; };
 const params = new URLSearchParams(location.search), key = params.get("k") || "";
 // ---- secure (https) mode: needed for "Save to Photos" and keeping the screen on ----
 const TLS = "{{TLS}}" === "1";                                   // the PC can serve this page over https
@@ -304,7 +341,7 @@ const store = (area, k, v) => { try { return v === undefined ? area.getItem(k) :
 const pageUrl = (scheme, basic) => { const u = new URL(location.href); u.protocol = scheme; u.searchParams.delete("basic"); if (basic) u.searchParams.set("basic", "1"); return u.href; };
 // ---- who is this phone? A random id plus a name the PC shows next to everything it sends ----
 const guessName = () => /iPad/.test(navigator.userAgent) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone"
-  : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
+  : /Android/.test(navigator.userAgent) ? T("Android phone") : T("Phone");
 if (params.get("dev") && !store(localStorage, "ssDev")) {        // arrived from the basic page: keep the same identity
   store(localStorage, "ssDev", params.get("dev")); store(localStorage, "ssName", params.get("devname") || guessName());
 }
@@ -323,13 +360,16 @@ if (TLS && location.protocol === "http:") {
   // Chose secure before on this phone? Go straight there (once per visit, so "Go Back" can't loop).
   else if (store(localStorage, "ssSecure") === "1" && !store(sessionStorage, "ssTried")) { store(sessionStorage, "ssTried", "1"); location.replace(pageUrl("https:")); }
 }
-const CONCURRENCY = 3, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
+// Up to 6 files at a time (the browser's limit per site), but only 3 big videos at once.
+const MAX_PARALLEL = 6, MAX_BIG = 3, BIG = 20 * 1048576, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
 const $ = id => document.getElementById(id);
+if (/iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
+  $("speedTip").hidden = false;
 const input = $("files"), list = $("list"), summary = $("summary"), detail = $("detail"), pctEl = $("pct"),
       fill = $("fill"), rider = $("rider"), goal = $("goal"), retryBtn = $("retry"), pickText = $("pickText");
 const chips = { ok: $("chipOk"), dup: $("chipDup"), bad: $("chipBad") };
 const fresh = () => ({ count: 0, bytes: 0, sent: 0, up: 0, ok: 0, dup: 0, bad: 0, started: performance.now() });
-let stats = fresh(), queue = [], running = 0, failed = [], doneRows = [], frame = 0, wakeLock = null, waking = false;
+let stats = fresh(), queue = [], running = 0, runningBig = 0, failed = [], doneRows = [], frame = 0, wakeLock = null, waking = false;
 let shown = { ok: -1, dup: -1, bad: -1 }, celebrated = true, checking = false;
 
 const num = n => n.toLocaleString();
@@ -341,8 +381,8 @@ const setMode = m => { document.body.className = m; };
 input.addEventListener("click", () => {
   if (!idle()) return;
   setMode("checking");
-  summary.textContent = "Opening your photos…";
-  detail.textContent = "Big selections can take iOS a moment to prepare.";
+  summary.textContent = T("Opening your photos…");
+  detail.textContent = T("Big selections can take iOS a moment to prepare.");
   pctEl.textContent = "";
 });
 input.addEventListener("cancel", () => { if (idle()) { setMode(stats.count ? "done" : ""); render(); } });
@@ -355,8 +395,8 @@ input.addEventListener("change", async () => {
   celebrated = false;
   checking = true;
   setMode("checking");
-  summary.textContent = `Checking ${num(files.length)} files…`;
-  detail.textContent = "Seeing which ones your PC already has.";
+  summary.textContent = T("Checking {n} files…", { n: num(files.length) });
+  detail.textContent = T("Seeing which ones your PC already has.");
   pctEl.textContent = "";
   const have = await alreadyOnPC(files);
   checking = false;
@@ -371,7 +411,7 @@ input.addEventListener("change", async () => {
 
 retryBtn.addEventListener("click", () => {
   const jobs = failed; failed = [];
-  jobs.forEach(j => { stats.bad--; stats.sent -= j.file.size; j.tries = 0; j.li.className = ""; setRow(j.li, 0, "waiting"); });
+  jobs.forEach(j => { stats.bad--; stats.sent -= j.file.size; j.tries = 0; j.li.className = ""; setRow(j.li, 0, T("waiting")); });
   celebrated = false;
   queue.push(...jobs);
   pump();
@@ -398,9 +438,13 @@ async function alreadyOnPC(files) {
 }
 
 function pump() {
-  while (running < CONCURRENCY && queue.length) {
-    running++;
-    send(queue.shift()).then(() => { running--; pump(); });
+  while (running < MAX_PARALLEL && queue.length) {
+    // Next file that fits: small photos keep flowing while big videos take their slots.
+    let i = runningBig < MAX_BIG ? 0 : queue.findIndex(j => j.file.size < BIG);
+    if (i < 0) break;
+    const job = queue.splice(i, 1)[0], big = job.file.size >= BIG;
+    running++; if (big) runningBig++;
+    send(job).then(() => { running--; if (big) runningBig--; pump(); });
   }
   if (idle()) { wakeLock?.release().catch(() => {}); wakeLock = null; }
   else keepAwake();
@@ -420,7 +464,8 @@ async function keepAwake() {
 function addRow(file) {
   const li = document.createElement("li");
   li.innerHTML = '<div class="ico"></div><div class="meta"><div class="row"><span class="name"></span>' +
-                 '<span class="state">waiting</span></div><div class="bar"><i></i></div></div>';
+                 '<span class="state"></span></div><div class="bar"><i></i></div></div>';
+  li.querySelector(".state").textContent = T("waiting");
   li.querySelector(".ico").textContent = icon(file);
   li.querySelector(".name").textContent = file.name;
   list.prepend(li);
@@ -444,7 +489,7 @@ function draw() {
   if (!stats.count) { setMode(""); return; }
   const busy = !idle();
   setMode(busy ? "busy" : "done");
-  pickText.textContent = busy ? "Add more photos" : "Send more photos";
+  pickText.textContent = busy ? T("Add more photos") : T("Send more photos");
   const done = stats.ok + stats.dup + stats.bad;
   const pct = stats.bytes ? Math.min(100, 100 * stats.sent / stats.bytes) : 100;
   fill.style.width = pct + "%";
@@ -463,20 +508,20 @@ function draw() {
   retryBtn.style.display = !busy && failed.length ? "block" : "none";
 
   if (busy) {
-    summary.textContent = `Sending ${num(done)} / ${num(stats.count)}`;
-    let text = `${fmt(stats.sent)} of ${fmt(stats.bytes)}`;
+    summary.textContent = T("Sending {done} / {count}", { done: num(done), count: num(stats.count) });
+    let text = T("{sent} of {total}", { sent: fmt(stats.sent), total: fmt(stats.bytes) });
     const secs = (performance.now() - stats.started) / 1000, rate = stats.up / secs;
     if (secs > 4 && rate > 0) {
       const left = (stats.bytes - stats.sent) / rate;
-      text += left < 60 ? " · under a minute left" : ` · about ${Math.round(left / 60)} min left`;
+      text += left < 60 ? T(" · under a minute left") : T(" · about {n} min left", { n: Math.round(left / 60) });
     }
     detail.textContent = text;
   } else {
     const allThere = !stats.ok && !stats.bad;
-    summary.textContent = stats.bad ? "Almost there!" : allThere ? "Done! Already all there 👌" : "Done! 🎉";
-    detail.textContent = stats.bad ? "Some didn't make it. Tap Retry failed."
-      : allThere ? "Your PC already had every one of these."
-      : `${fmt(stats.up)} landed safely on your PC` + (stats.dup ? ` · ${num(stats.dup)} were already there` : "");
+    summary.textContent = stats.bad ? T("Almost there!") : allThere ? T("Done! Already all there 👌") : T("Done! 🎉");
+    detail.textContent = stats.bad ? T("Some didn't make it. Tap Retry failed.")
+      : allThere ? T("Your PC already had every one of these.")
+      : T("{size} landed safely on your PC", { size: fmt(stats.up) }) + (stats.dup ? T(" · {n} were already there", { n: num(stats.dup) }) : "");
     if (!celebrated) { celebrated = true; if (!stats.bad) confetti(); }
   }
 }
@@ -506,7 +551,7 @@ function send(job) {
     const fail = (msg, retryable) => {
       stats.sent -= counted; stats.up -= counted;
       if (retryable && ++job.tries < MAX_TRIES) {  // Wi-Fi hiccup: wait a little and try again
-        setRow(job.li, 0, `retrying (${job.tries})…`);
+        setRow(job.li, 0, T("retrying ({n})…", { n: job.tries }));
         render();
         setTimeout(() => { queue.unshift(job); resolve(); }, 1500 * job.tries);
         return;
@@ -519,11 +564,11 @@ function send(job) {
     xhr.onload = () => {
       let res = {};
       try { res = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status === 200) return finish(res.status === "duplicate" ? "already on PC" : "✓ " + fmt(file.size), res.status === "duplicate");
-      fail(res.error || "failed (" + xhr.status + ")", xhr.status >= 500 && xhr.status !== 507);
+      if (xhr.status === 200) return finish(res.status === "duplicate" ? T("already on PC") : "✓ " + fmt(file.size), res.status === "duplicate");
+      fail(res.error || T("failed ({status})", { status: xhr.status }), xhr.status >= 500 && xhr.status !== 507);
     };
-    xhr.onerror = () => fail("connection lost", true);
-    xhr.ontimeout = () => fail("timed out", true);
+    xhr.onerror = () => fail(T("connection lost"), true);
+    xhr.ontimeout = () => fail(T("timed out"), true);
     setRow(job.li, 0, "0%");
     xhr.send(file);
   });
@@ -533,7 +578,8 @@ function send(job) {
 const inbox = $("inbox"), grid = $("grid"), inSub = $("inSub"), viewer = $("viewer"), vMedia = $("vMedia");
 const PAGE = 60;                         // tiles drawn at a time; "Show more" adds the next batch
 let outItems = [], outTexts = [], notes = new Map(), tiles = new Map(), saved = new Set(), showing = PAGE, polling = true, viewing = null;
-const fileUrl = (it, dl) => `/get/${encodeURIComponent(it.id)}?k=${encodeURIComponent(key)}` + (dl ? "&dl=1" : "");
+const fileUrl = (it, dl) => `/get/${encodeURIComponent(it.id)}?k=${encodeURIComponent(key)}` +
+  (dl ? "&dl=1&" + new URLSearchParams(devParams()) : "");
 const kindOf = it => it.type.startsWith("image/") ? "image" : it.type.startsWith("video/") ? "video" : "file";
 
 async function pollOutbox() {
@@ -556,8 +602,8 @@ function showOutbox(all) {
   inbox.hidden = !all.length;
   $("saveAll").hidden = !items.length;
   const bytes = items.reduce((n, it) => n + it.size, 0), bits = [];
-  if (items.length) bits.push(`${num(items.length)} file${items.length === 1 ? "" : "s"} · ${fmt(bytes)}`);
-  if (outTexts.length) bits.push(`${outTexts.length} note${outTexts.length === 1 ? "" : "s"}`);
+  if (items.length) bits.push(T(items.length === 1 ? "{n} file" : "{n} files", { n: num(items.length) }) + " · " + fmt(bytes));
+  if (outTexts.length) bits.push(T(outTexts.length === 1 ? "{n} note" : "{n} notes", { n: outTexts.length }));
   inSub.textContent = bits.join(" · ");
   if (all.length > before && before) bump(inSub);
   if (!items.length) { tiles.forEach(t => t.remove()); tiles.clear(); grid.querySelector(".more")?.remove(); return; }
@@ -567,7 +613,7 @@ function showOutbox(all) {
   let more = grid.querySelector(".more");
   if (items.length > showing) {
     if (!more) { more = document.createElement("button"); more.className = "more"; more.onclick = () => { showing += PAGE; showOutbox(outItems); }; }
-    more.textContent = `Show ${num(Math.min(PAGE, items.length - showing))} more`;
+    more.textContent = T("Show {n} more", { n: num(Math.min(PAGE, items.length - showing)) });
     grid.append(more);
   } else if (more) more.remove();
 }
@@ -589,13 +635,14 @@ function showTexts(list) {
     if (notes.has(it.id)) continue;
     const el = document.createElement("div");
     el.className = "note";
-    el.innerHTML = '<div class="t"></div><div class="acts"><button>📋 Copy</button></div>';
+    el.innerHTML = '<div class="t"></div><div class="acts"><button></button></div>';
     el.querySelector(".t").textContent = it.text;
     const btn = el.querySelector("button");
-    btn.onclick = () => copyText(it.text).then(() => { btn.textContent = "Copied ✓"; bump(btn); setTimeout(() => { btn.textContent = "📋 Copy"; }, 1500); });
+    btn.textContent = T("📋 Copy");
+    btn.onclick = () => copyText(it.text).then(() => { btn.textContent = T("Copied ✓"); bump(btn); setTimeout(() => { btn.textContent = T("📋 Copy"); }, 1500); });
     if (isLink(it.text)) {
       const a = document.createElement("a");
-      a.textContent = "🔗 Open"; a.href = it.text.trim(); a.target = "_blank"; a.rel = "noopener";
+      a.textContent = T("🔗 Open"); a.href = it.text.trim(); a.target = "_blank"; a.rel = "noopener";
       el.querySelector(".acts").append(a);
     }
     notes.set(it.id, el);
@@ -639,10 +686,10 @@ function getFile(it, onProgress) {
 // Hand files to the iOS share sheet ("Save Image" / "Save Video" puts them in Photos).
 async function shareToPhotos(items) {
   const list = items.map(it => fileCache.get(it.id));
-  if (!navigator.canShare({ files: list })) throw new Error("This phone can't share these files");
+  if (!navigator.canShare({ files: list })) throw new Error(T("This phone can't share these files"));
   await navigator.share({ files: list });
   items.forEach(it => { markSaved(it); fileCache.delete(it.id); });
-  fetch("/saved?k=" + encodeURIComponent(key), { method: "POST", headers: { "Content-Type": "application/json" },
+  fetch("/saved?" + new URLSearchParams({ k: key, ...devParams() }), { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: items.map(it => it.id) }) }).catch(() => {});
 }
 function download(it) {
@@ -663,16 +710,16 @@ function openViewer(it) {
   if (kind !== "file") { m.src = fileUrl(it); vMedia.append(m); }
   const dl = $("vDl");
   if (CAN_SHARE) {
-    const what = kind === "video" ? "Save Video" : kind === "image" ? "Save Image" : "Save to Files";
-    $("vHint").textContent = `Tap Save, then choose “${what}”`;
-    dl.textContent = "Getting…"; dl.disabled = true;
-    getFile(it, f => { if (viewing === it) dl.textContent = `Getting… ${Math.round(f * 100)}%`; })
-      .then(() => { if (viewing === it) { dl.disabled = false; dl.textContent = kind === "file" ? "Save" : "Save to Photos"; } },
-            () => { if (viewing === it) { dl.disabled = false; dl.textContent = "⬇ Download"; } });
+    const what = T(kind === "video" ? "Save Video" : kind === "image" ? "Save Image" : "Save to Files");
+    $("vHint").textContent = T("Tap Save, then choose “{what}”", { what });
+    dl.textContent = T("Getting…"); dl.disabled = true;
+    getFile(it, f => { if (viewing === it) dl.textContent = T("Getting… {pct}%", { pct: Math.round(f * 100) }); })
+      .then(() => { if (viewing === it) { dl.disabled = false; dl.textContent = kind === "file" ? T("Save") : T("Save to Photos"); } },
+            () => { if (viewing === it) { dl.disabled = false; dl.textContent = T("⬇ Download"); } });
   } else {
-    $("vHint").textContent = kind === "image" ? "Tap and hold the photo → Save to Photos"
-      : kind === "video" ? "Download it, then in Files tap Share → Save Video" : fmt(it.size);
-    dl.textContent = "⬇ Download"; dl.disabled = false;
+    $("vHint").textContent = kind === "image" ? T("Tap and hold the photo → Save to Photos")
+      : kind === "video" ? T("Download it, then in Files tap Share → Save Video") : fmt(it.size);
+    dl.textContent = T("⬇ Download"); dl.disabled = false;
   }
   viewer.hidden = false;
 }
@@ -683,7 +730,7 @@ $("vDl").onclick = async () => {
   const it = viewing;
   if (!it) return;
   if (!CAN_SHARE || !fileCache.has(it.id)) return download(it);
-  try { await shareToPhotos([it]); if (viewing === it) { $("vDl").textContent = "Saved ✓"; setTimeout(closeViewer, 700); } }
+  try { await shareToPhotos([it]); if (viewing === it) { $("vDl").textContent = T("Saved ✓"); setTimeout(closeViewer, 700); } }
   catch (e) { if (e.name !== "AbortError") download(it); }
 };
 
@@ -702,12 +749,12 @@ saveAllBtn.onclick = async () => {
     try { await shareToPhotos(batch); }
     catch (e) {
       if (e.name === "AbortError") return;            // they closed the sheet; the batch stays ready
-      readyBatch = null; resetSaveAll("Save all"); batch.forEach(download); return;
+      readyBatch = null; resetSaveAll(T("Save all")); batch.forEach(download); return;
     }
     readyBatch = null;
     const left = unsaved().length;
-    if (left) return resetSaveAll(`Get next ${Math.min(left, BATCH_FILES)}`);
-    resetSaveAll("All saved ✓"); confetti(); setTimeout(() => resetSaveAll("Save all"), 2500);
+    if (left) return resetSaveAll(T("Get next {n}", { n: Math.min(left, BATCH_FILES) }));
+    resetSaveAll(T("All saved ✓")); confetti(); setTimeout(() => resetSaveAll(T("Save all")), 2500);
     return;
   }
   const batch = [];                                   // first tap: fetch the next batch
@@ -716,37 +763,39 @@ saveAllBtn.onclick = async () => {
     if (batch.length && (batch.length >= BATCH_FILES || bytes + it.size > BATCH_BYTES)) break;
     batch.push(it); bytes += it.size;
   }
-  if (!batch.length) return resetSaveAll("All saved ✓");
+  if (!batch.length) return resetSaveAll(T("All saved ✓"));
   saveAllBtn.disabled = true;
   try {
     for (let i = 0; i < batch.length; i++) {
-      saveAllBtn.textContent = `Getting ${i + 1}/${batch.length}…`;
+      saveAllBtn.textContent = T("Getting {i}/{n}…", { i: i + 1, n: batch.length });
       await getFile(batch[i]);
     }
-  } catch { return resetSaveAll("Try again"); }
+  } catch { return resetSaveAll(T("Try again")); }
   readyBatch = batch;
   saveAllBtn.disabled = false; saveAllBtn.classList.add("ready");
-  saveAllBtn.textContent = `Save ${batch.length} to Photos`;
+  saveAllBtn.textContent = T("Save {n} to Photos", { n: batch.length });
 };
 async function downloadAll() {
   const todo = outItems.slice();
   saveAllBtn.disabled = true;
   for (let i = 0; i < todo.length; i++) {
-    saveAllBtn.textContent = `Saving ${i + 1}/${todo.length}`;
+    saveAllBtn.textContent = T("Saving {i}/{n}", { i: i + 1, n: todo.length });
     download(todo[i]);
     await new Promise(r => setTimeout(r, 900));   // one at a time, so the browser doesn't drop any
   }
-  resetSaveAll("Saved ✓"); confetti();
-  setTimeout(() => resetSaveAll("Save all"), 2500);
+  resetSaveAll(T("Saved ✓")); confetti();
+  setTimeout(() => resetSaveAll(T("Save all")), 2500);
 }
 
 // Which mode are we in? Show the right hints and the way to switch.
 const modeLine = $("modeLine"), sheet = $("sheet");
-if (CAN_SHARE) $("inTip").innerHTML = "Tap a photo → <b>Save to Photos</b>, or tap <b>Save all</b>.";
+if (CAN_SHARE) $("inTip").innerHTML = T("Tap a photo → <b>Save to Photos</b>, or tap <b>Save all</b>.");
 if (TLS && location.protocol === "http:") {
   $("secureCta").hidden = false;
   modeLine.hidden = false;
-  modeLine.innerHTML = '<a href="#" id="toSecure">🔒 Switch to the secure page</a> to save straight to Photos';
+  modeLine.innerHTML = '<a href="#" id="toSecure"></a>';
+  $("toSecure").textContent = T("🔒 Switch to the secure page");
+  modeLine.append(T(" to save straight to Photos"));
   const ask = e => { e?.preventDefault(); sheet.hidden = false; };
   $("ctaGo").onclick = ask; $("toSecure").onclick = ask;
   $("sheetGo").onclick = goSecure;
@@ -754,7 +803,9 @@ if (TLS && location.protocol === "http:") {
   sheet.addEventListener("click", e => { if (e.target === sheet) sheet.hidden = true; });
 } else if (location.protocol === "https:") {
   modeLine.hidden = false;
-  modeLine.innerHTML = '🔒 Secure page · <a id="toBasic">use the basic page</a>';
+  modeLine.textContent = T("🔒 Secure page · ");
+  const basic = document.createElement("a"); basic.id = "toBasic"; basic.textContent = T("use the basic page");
+  modeLine.append(basic);
   $("toBasic").href = pageUrl("http:", true);
 }
 pollOutbox();
@@ -763,27 +814,43 @@ pollOutbox();
 $("textSend").onclick = async () => {
   const box = $("textIn"), btn = $("textSend"), text = box.value;
   if (!text.trim()) { box.focus(); return; }
-  btn.disabled = true; btn.textContent = "Sending…";
+  btn.disabled = true; btn.textContent = T("Sending…");
   try {
     const r = await fetch("/text?" + new URLSearchParams({ k: key, ...devParams() }), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "failed");
-    box.value = ""; btn.textContent = "Sent ✓ It's on your PC's clipboard"; bump(btn);
-  } catch (e) { btn.textContent = "Didn't send: " + e.message; }
-  setTimeout(() => { btn.disabled = false; btn.textContent = "Send to PC"; }, 2200);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || T("failed"));
+    box.value = ""; btn.textContent = T("Sent ✓ It's on your PC's clipboard"); bump(btn);
+  } catch (e) { btn.textContent = T("Didn't send: {error}", { error: e.message }); }
+  setTimeout(() => { btn.disabled = false; btn.textContent = T("Send to PC"); }, 2200);
 };
 
 // ---- this phone's name (shown on the PC) ----
 const meEl = $("me");
 meEl.textContent = devName + " ✏️";
 meEl.onclick = () => {
-  const name = (prompt("Name this phone (your PC shows it next to what you send):", devName) || "").trim().slice(0, 40);
+  const name = (prompt(T("Name this phone (your PC shows it next to what you send):"), devName) || "").trim().slice(0, 40);
   if (name) { devName = name; store(localStorage, "ssName", name); meEl.textContent = name + " ✏️"; bump(meEl); }
 };
 
 // ---- "Add to Home Screen" tip (the link stays the same between launches now) ----
 if (!navigator.standalone && !store(localStorage, "ssPinned")) $("pin").hidden = false;
 $("pinX").onclick = () => { $("pin").hidden = true; store(localStorage, "ssPinned", "1"); };
+
+// ---- share this page's link, so another phone (or this one, later) can open it without scanning ----
+// Always the plain http address: it works on any phone, and phones that chose the secure page switch by themselves.
+const shareUrl = () => "http://" + location.host + "/?k=" + encodeURIComponent(key);
+const shareMsg = () => T("Open this on the same Wi-Fi as my PC to send photos with ShutterShuttle:");
+$("slText").onclick = async () => {
+  if (navigator.share) {
+    try { await navigator.share({ title: "ShutterShuttle", text: shareMsg(), url: shareUrl() }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const sep = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";   // iOS and Android spell sms: links differently
+  location.href = "sms:" + sep + "body=" + encodeURIComponent(shareMsg() + " " + shareUrl());
+};
+$("slCopy").onclick = () => copyText(shareUrl()).then(() => {
+  const b = $("slCopy"); b.textContent = T("Copied ✓"); bump(b); setTimeout(() => { b.textContent = T("📋 Copy link"); }, 1500);
+});
 
 // A little celebration when a batch finishes.
 function confetti() {

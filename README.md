@@ -9,20 +9,26 @@
   <img src="https://img.shields.io/badge/license-MIT-16A34A" alt="MIT license">
 </p>
 
-<p align="center"><img src="docs/screenshot.png" width="640" alt="ShutterShuttle: scan the QR code and photos fly into your folder"></p>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot.png" width="640" alt="ShutterShuttle: scan the QR code and photos fly into your folder">
+</picture></p>
 
 ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR code with your iPhone camera, pick photos, and they fly into whichever folder you chose on your computer. It works the other way too: click **Send to phone** and the files show up on your iPhone.
 
 - **No phone app to install.** The iPhone uses Safari.
 - **No cloud, no account.** Photos go straight from phone to PC over your own Wi-Fi and never touch the internet.
 - **Full quality.** No email compression or attachment limits, and videos work too.
-- **Built for big batches.** Send thousands of photos or multi-GB videos at once. Uploads stream straight to disk and retry on their own if the Wi-Fi drops.
+- **Built for big batches.** Send thousands of photos or multi-GB videos at once. Up to 6 files go at a time over reused connections, uploads stream straight to disk, and they retry on their own if the Wi-Fi drops.
 - **Skips duplicates instantly.** Before uploading, the phone asks the PC which photos it already has and skips them, so re-selecting your whole camera roll only sends what's new.
 - **PC to phone, too.** Pick files, or just drag them onto the window, and they appear in a **From your PC** grid on the phone page, ready to save.
 - **Text and links, both ways.** Send a link or note from the phone and it lands on your PC's clipboard; press **Ctrl+V** in the app to send your PC's clipboard to the phone.
 - **Remembers your phone.** The link stays the same between launches, so add the page to your Home Screen once and never rescan. Several phones can connect, and each one is named.
 - **Tidy folders, if you like.** Optional: sort into `Year\Month` folders by the date each photo was taken, convert iPhone HEIC photos to JPG, and give each phone its own subfolder.
-- **See what landed.** A strip of thumbnails shows recent arrivals; click one to find it in its folder.
+- **See what landed, and who sent it.** A strip of thumbnails shows recent arrivals, each with a coloured badge for the phone that sent it; hover for the phone's name, click to find the file. The feed names the phone on every line.
+- **History.** A searchable log of everything that came and went: photos, files and notes, grouped by day, filterable by direction and phone. Double-click to find a file.
+- **Dark mode and Spanish.** The app and the phone page follow your system's light/dark setting and language (English or Español), or pick them in Settings.
+- **Share the link without scanning.** On the phone page, **💬 Text it** sends the link by Messages (or any app), so someone else on the same Wi-Fi can open it without being near the PC.
 - **Stays out of the way.** Closing the window keeps it running in the tray, with a notification when photos arrive. It can start with Windows, too.
 - **Keeps itself up to date.** It checks for a new version every 15 minutes and asks before updating; the update downloads and restarts in a few seconds. Right-click the window → **Check for updates** to look right away.
 
@@ -33,6 +39,8 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 3. Point your iPhone camera at the QR code and tap the link.
 4. Tap **Choose photos & videos**, select some, and tap **Add**. Keep the page open, with the screen on, until everything shows ✓.
 
+**Big batch? Make it faster:** in the iPhone photo picker, tap **Options** and choose **Current**. The iPhone then hands over the original files instead of converting each photo first, which is often the slow "Preparing…" step. (Turn on **Convert HEIC to JPG** in Settings if you want JPGs on the PC.)
+
 **To send files to your phone:** click **Send to phone → Photos & files…**, or drag files or folders onto the window. With the page open on the phone, they appear under **From your PC** within a few seconds.
 - **One-tap Save to Photos:** tap **Turn on** on the phone page once (see below). After that, tap a photo → **Save to Photos**, or **Save all**, then choose **Save Image** / **Save Video** in the share sheet. Save all goes in batches of up to 20.
 - **Without turning it on:** tap a photo, then tap and hold it and choose **Save to Photos**. **⬇ Download** and **Save all** save to the Files app instead.
@@ -40,7 +48,7 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 
 **Text and links:** on the phone, open **Send text or a link to your PC**; it's copied to the PC's clipboard (links can be opened from the feed). To go the other way, copy something on the PC and press **Ctrl+V** in the app (or **Send to phone → Clipboard text**); the phone shows it with **Copy** and **Open** buttons.
 
-**Right-click anywhere in the window** for everything in one place: send files or clipboard text, open or change the photos folder, copy the phone link, settings, **check for updates**, support, hide to tray and quit. The tray icon has the same shortcuts.
+**Right-click anywhere in the window** for everything in one place: send files or clipboard text, open or change the photos folder, copy the phone link, **history**, settings, **check for updates**, support, hide to tray and quit. The tray icon has the same shortcuts.
 
 **Settings (⚙):**
 
@@ -51,6 +59,8 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 | A folder for each phone | Each phone gets its own subfolder, named after the phone |
 | Start with Windows | Starts quietly in the tray when you sign in |
 | Keep running in the tray | Closing the window keeps ShutterShuttle ready; quit from the tray icon or the right-click menu |
+| Theme | Auto (follows Windows), Light or Dark |
+| Language | Auto (follows Windows), English or Español. The phone page follows the phone's own language |
 | Phone link → New link | Disconnects every phone (they'll need to scan the new code) |
 
 ### The secure page (one-time setup)
@@ -109,7 +119,7 @@ To redraw the logo after changing its design: `python tools/make_logo.py`.
 | File | What it does |
 | --- | --- |
 | `shuttershuttle/server.py` | Small built-in HTTP server. Streams each upload to disk, checks for duplicates by SHA-256, avoids overwriting files that share a name, and serves the files you share with the phone (with Range support for videos) |
-| `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, 3 uploads at a time with automatic retry, a short list of recent files so huge batches stay fast, the **From your PC** grid, and confetti |
+| `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, up to 6 uploads at a time (3 big videos at most) with automatic retry, a short list of recent files so huge batches stay fast, the **From your PC** grid, and confetti |
 | `shuttershuttle/gui.py` | The animated Tkinter window. The QR code, gallery and every animation are drawn on one canvas |
 | `shuttershuttle/update_dialog.py` | The animated "a fresh version is here" dialog with its progress bar and confetti |
 | `shuttershuttle/settings_panel.py` | The settings window with its animated switches |
@@ -118,6 +128,9 @@ To redraw the logo after changing its design: `python tools/make_logo.py`.
 | `shuttershuttle/winextras.py` | Windows-only bits: drag-and-drop, start with Windows, noticing a locked screen |
 | `shuttershuttle/tls.py` | Makes and renews the PC's own HTTPS certificate, so iPhone Safari can offer Save to Photos |
 | `shuttershuttle/updater.py` | Asks GitHub for the latest release and, if you agree, downloads the new `.exe`, swaps it in and restarts |
+| `shuttershuttle/history.py` | The transfer log (`history.jsonl`) and the searchable History window |
+| `shuttershuttle/theme.py` | Light and dark colour palettes, swapped live |
+| `shuttershuttle/i18n.py` | English and Spanish text for the app and the phone page |
 | `shuttershuttle/support.py` | Donation links shown in the app's Support panel |
 | `shuttershuttle/config.py` | Remembers your folder, settings and phone link (`%APPDATA%\ShutterShuttle\config.json`). `received.jsonl` next to it remembers what arrived, so re-sends are skipped even after sorting or converting. Errors and crashes are logged in `shuttershuttle.log` |
 

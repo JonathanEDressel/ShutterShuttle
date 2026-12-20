@@ -9,19 +9,13 @@ import random
 import sys
 import tkinter as tk
 
-from . import __version__
+from . import __version__, theme
+from .i18n import _
 
 KEY = "#FF00FE"              # painted areas in this colour are see-through (gives the card rounded corners)
-BG = "#FFF8EE"
-CARD_EDGE = "#F8DDB0"
-SHADOW = "#E8D3B0"
-INK = "#1F2937"
-MUTED = "#8A8F98"
-ACCENT = "#F59E0B"
-ACCENT_DARK = "#D97706"
-DEEP = "#EA580C"
-OK = "#16A34A"
-BAD = "#DC2626"
+BG = CARD_EDGE = DLG_SHADOW = INK = MUTED = ACCENT = ACCENT_DARK = DEEP = OK = BAD = ""
+CHIP_BG = OK_SOFT = TRACK = CREAM_HOVER = ON_ACCENT = ""
+theme.register(globals())
 CONFETTI = ["#F59E0B", "#EA580C", "#16A34A", "#3B82F6", "#EC4899", "#A855F7"]
 DW, DH = 460, 452            # logical size
 BANNER_H = 168
@@ -80,12 +74,13 @@ class UpdateDialog:
                x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1]
         return self.c.create_polygon(pts, smooth=True, **kw)
 
-    def text(self, x, y, text, size=10, weight="normal", fill=INK, **kw):
-        return self.c.create_text(self.p(x), self.p(y), text=text, font=(self.font, size, weight), fill=fill, **kw)
+    def text(self, x, y, text, size=10, weight="normal", fill=None, **kw):
+        return self.c.create_text(self.p(x), self.p(y), text=text, font=(self.font, size, weight), fill=fill or INK,
+                                  **kw)
 
     def button(self, x1, y1, x2, y2, label, command, primary=True, tag=None):
         tag = tag or f"b{random.randrange(1 << 30)}"
-        fill, hover, ink = (ACCENT, ACCENT_DARK, "#1c1917") if primary else (BG, "#F5E0C0", MUTED)
+        fill, hover, ink = (ACCENT, ACCENT_DARK, ON_ACCENT) if primary else (BG, CREAM_HOVER, MUTED)
         if primary:
             self.rr(x1, y1 + 5, x2, y2 + 5, (y2 - y1) / 2, fill=ACCENT_DARK, outline="", tags=(tag, "btns"))
         bg = self.rr(x1, y1, x2, y2, (y2 - y1) / 2, fill=fill, outline="", tags=(tag, "btns"))
@@ -99,7 +94,7 @@ class UpdateDialog:
     # ---- layout ----------------------------------------------------------------------------
     def _draw(self) -> None:
         c, p = self.c, self.p
-        self.rr(12, 16, DW - 2, DH - 2, 28, fill=SHADOW, outline="", tags="card")                  # shadow
+        self.rr(12, 16, DW - 2, DH - 2, 28, fill=DLG_SHADOW, outline="", tags="card")                  # shadow
         self.rr(4, 4, DW - 10, DH - 10, 28, fill=BG, outline=CARD_EDGE, width=p(2), tags="card")
         # Banner: rounded top, square bottom, warm circles and twinkling stars
         self.rr(4, 4, DW - 10, BANNER_H, 28, fill=ACCENT, outline="", tags=("card", "banner"))
@@ -108,14 +103,14 @@ class UpdateDialog:
             c.create_oval(p(cx - r), p(cy - r), p(cx + r), p(cy + r), fill=col, outline="", tags=("card", "banner"))
         self.stars = []
         rnd = random.Random(7)
-        for _ in range(14):
+        for _i in range(14):
             x, y = rnd.uniform(24, DW - 30), rnd.uniform(18, BANNER_H - 20)
             if abs(x - DW / 2) < 70 and 40 < y < 135:
                 continue
             item = c.create_oval(0, 0, 0, 0, fill="#FFF7E0", outline="", tags=("card", "banner"))
             self.stars.append((item, x, y, rnd.uniform(1.4, 3.2), rnd.uniform(0, math.tau)))
         self.speed = [c.create_line(0, 0, 0, 0, fill="#FFF3D6", width=p(4), capstyle="round", tags=("card", "banner"))
-                      for _ in range(3)]
+                      for _i in range(3)]
         shrink = max(1, round(256 / (92 * self.app.scale)))
         self.logo_img = tk.PhotoImage(file=os.path.join(self.app.assets, "logo-256.png")).subsample(shrink)
         self.logo = c.create_image(p(DW / 2 - 3), p(86), image=self.logo_img, tags=("card", "banner"))
@@ -131,9 +126,9 @@ class UpdateDialog:
             c.tag_bind(tag, "<B1-Motion>", self._drag_move)
 
         # Title + version hop
-        self.title = self.text(DW / 2 - 3, 200, "A fresh version is here!", 17, "bold", tags="card")
+        self.title = self.text(DW / 2 - 3, 200, _("A fresh version is here!"), 17, "bold", tags="card")
         old, new = f"v{__version__}", f"v{self.info['version']}"
-        self.rr(DW / 2 - 118, 224, DW / 2 - 40, 250, 13, fill="#EFE6D8", outline="", tags="card")
+        self.rr(DW / 2 - 118, 224, DW / 2 - 40, 250, 13, fill=CHIP_BG, outline="", tags="card")
         self.text(DW / 2 - 79, 237, old, 10, "bold", MUTED, tags="card")
         self.arrow = self.text(DW / 2 - 3, 237, "➜", 14, "bold", ACCENT, tags="card")
         self.new_chip = self.rr(DW / 2 + 34, 224, DW / 2 + 112, 250, 13, fill=OK, outline="", tags="card")
@@ -145,13 +140,13 @@ class UpdateDialog:
         notes = []
         for ln in bullets:
             ln = ln.strip("-*# ").replace("**", "").replace("`", "")
-            head, _, rest = ln.partition(":")
+            head, _sep, rest = ln.partition(":")
             notes.append(head if rest and len(head) < 40 else ln)
-        notes = [n if len(n) <= 52 else n[:51] + "…" for n in notes][:4] or ["Fixes and improvements"]
+        notes = [n if len(n) <= 52 else n[:51] + "…" for n in notes][:4] or [_("Fixes and improvements")]
         self.note_items = []
         y = 280
         for n in notes:
-            dot = c.create_oval(p(64), p(y - 9), p(82), p(y + 9), fill="#DCFCE7", outline="", tags="card")
+            dot = c.create_oval(p(64), p(y - 9), p(82), p(y + 9), fill=OK_SOFT, outline="", tags="card")
             tick = c.create_text(p(73), p(y), text="✓", font=(self.font, 9, "bold"), fill=OK, tags="card")
             label = c.create_text(p(92), p(y), text=n, anchor="w", font=(self.font, 10), fill=BG, tags="card")
             self.note_items.append((dot, tick, label))
@@ -166,11 +161,11 @@ class UpdateDialog:
     def _ask_buttons(self) -> None:
         self.c.delete("btns")
         self.c.itemconfigure(self.status, text="")
-        self.c.itemconfigure(self.substatus, text="It only takes a few seconds, then ShutterShuttle restarts.")
+        self.c.itemconfigure(self.substatus, text=_("It only takes a few seconds, then ShutterShuttle restarts."))
         self.pulse = self.rr(DW / 2 - 140, 370, DW / 2 + 20, 410, 20, fill="", outline=ACCENT, width=self.p(2),
                              tags=("card", "btns"))
-        self.button(DW / 2 - 140, 370, DW / 2 + 20, 410, "Update now", self.update, True, tag="upd")
-        self.button(DW / 2 + 34, 370, DW / 2 + 134, 410, "Later", self.later, False, tag="later")
+        self.button(DW / 2 - 140, 370, DW / 2 + 20, 410, _("Update now"), self.update, True, tag="upd")
+        self.button(DW / 2 + 34, 370, DW / 2 + 134, 410, _("Later"), self.later, False, tag="later")
         self.c.tag_raise("upd")
 
     def _place(self) -> None:
@@ -270,10 +265,10 @@ class UpdateDialog:
         self.pct = self.shown_pct = 0
         c = self.c
         c.delete("btns")
-        self.rr(70, 392, DW - 90, 408, 8, fill="#F3E3C8", outline="", tags=("card", "prog"))
+        self.rr(70, 392, DW - 90, 408, 8, fill=TRACK, outline="", tags=("card", "prog"))
         self.fill = self.rr(70, 392, 84, 408, 8, fill=ACCENT, outline="", tags=("card", "prog"))
         self.stripes = c.create_line(0, 0, 0, 0, fill="#FCD34D", width=self.p(10), dash=(8, 8), tags=("card", "prog"))
-        c.itemconfigure(self.status, text="Downloading…", fill=INK)
+        c.itemconfigure(self.status, text=_("Downloading…"), fill=INK)
         c.coords(self.status, self.p(DW / 2 - 3), self.p(372))
         c.itemconfigure(self.substatus, text="")
         self.on_update()
@@ -282,8 +277,9 @@ class UpdateDialog:
         if self.closed or self.state != "download":
             return
         self.pct = 100 * got / total if total else 0
-        self.c.itemconfigure(self.status, text=f"Downloading…  {int(self.pct)}%")
-        self.c.itemconfigure(self.substatus, text=f"{got / 1048576:.1f} of {total / 1048576:.1f} MB")
+        self.c.itemconfigure(self.status, text=_("Downloading…  {pct}%", pct=int(self.pct)))
+        self.c.itemconfigure(self.substatus, text=_("{got} of {total} MB", got=f"{got / 1048576:.1f}",
+                                                         total=f"{total / 1048576:.1f}"))
 
     def ready(self, then) -> None:
         """Download finished: celebrate, then hand over to the installer."""
@@ -294,7 +290,7 @@ class UpdateDialog:
         c = self.c
         c.itemconfigure(self.fill, fill=OK)
         c.itemconfigure(self.stripes, fill="#86EFAC")
-        c.itemconfigure(self.status, text="All set! Restarting on the new version…", fill=OK)
+        c.itemconfigure(self.status, text=_("All set! Restarting on the new version…"), fill=OK)
         c.itemconfigure(self.substatus, text="")
         self._confetti()
         self.app.root.after(1300, then)
@@ -305,19 +301,19 @@ class UpdateDialog:
         self.state = "error"
         c = self.c
         c.delete("prog")
-        c.itemconfigure(self.status, text="The update didn't work", fill=BAD)
+        c.itemconfigure(self.status, text=_("The update didn't work"), fill=BAD)
         c.coords(self.status, self.p(DW / 2 - 3), self.p(348))
         msg = message if len(message) < 70 else message[:69] + "…"
         c.itemconfigure(self.substatus, text=msg)
         c.coords(self.substatus, self.p(DW / 2 - 3), self.p(420))
-        self.button(DW / 2 - 150, 366, DW / 2 - 10, 404, "Try again", self.update, True)
-        self.button(DW / 2 + 4, 366, DW / 2 + 144, 404, "Get it on GitHub", self.on_page, False)
+        self.button(DW / 2 - 150, 366, DW / 2 - 10, 404, _("Try again"), self.update, True)
+        self.button(DW / 2 + 4, 366, DW / 2 + 144, 404, _("Get it on GitHub"), self.on_page, False)
         self.app.shake(self.c, "card", self.win)
 
     def _confetti(self) -> None:
         c, p = self.c, self.p
         bits = []
-        for _ in range(60):
+        for _i in range(60):
             size = random.uniform(4, 8)
             x, y = DW / 2, 360
             item = c.create_rectangle(p(x), p(y), p(x + size), p(y + size * random.uniform(.6, 1.4)),

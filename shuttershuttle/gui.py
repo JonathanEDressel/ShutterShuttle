@@ -20,7 +20,9 @@ from tkinter import filedialog, messagebox
 
 import qrcode
 
-from . import config, media, support, updater, winextras
+from . import config, history, i18n, media, support, theme, updater, winextras
+from .history import HistoryWindow
+from .i18n import _, plural
 from .server import ShuttleServer
 from .settings_panel import SettingsPanel
 from .tray import Tray
@@ -40,6 +42,10 @@ DEEP = "#EA580C"
 OK = "#16A34A"
 BAD = "#DC2626"
 PINK = "#EC4899"
+ON_ACCENT = PAPER = QR_INK = QR_BG = CARD_EDGE = CARD_SHADOW = PATH = TILE_EDGE = MENU_SHADOW = SUPPORT_EDGE = ""
+PILL_BG = PILL_BG2 = LINK = ""
+theme.register(globals())         # the names above are filled in (and swapped for dark mode) by theme.py
+DEVICE_COLORS = ["#3B82F6", "#EC4899", "#16A34A", "#A855F7", "#EA580C", "#0EA5E9", "#D946EF", "#65A30D"]
 CONFETTI = ["#F59E0B", "#EA580C", "#16A34A", "#3B82F6", "#EC4899", "#A855F7"]
 FONT = "Segoe UI" if sys.platform == "win32" else "Helvetica"
 
@@ -53,6 +59,18 @@ GALLERY = (24, 432, 700, 532)   # thumbnail strip of recent arrivals
 THUMB, THUMB_STEP = 64, 74
 GAL_LEFT, GAL_RIGHT = 38, 686   # visible area inside the strip
 UPDATE_EVERY_MS = 15 * 60 * 1000
+
+
+def device_color(name: str) -> str:
+    """Each phone gets its own colour, the same every time."""
+    return DEVICE_COLORS[sum(map(ord, name or "?")) % len(DEVICE_COLORS)]
+
+
+def device_initial(name: str) -> str:
+    for ch in name or "":
+        if ch.isalnum():
+            return ch.upper()
+    return "?"
 
 
 # ---- small helpers -------------------------------------------------------------------------
@@ -144,6 +162,8 @@ class App:
         self.root = root
         self.scale = root.winfo_fpixels("1i") / 96
         self.cfg = config.load()
+        i18n.set_language(self.cfg.get("language"))
+        theme.set_dark(theme.resolve(self.cfg.get("theme", "auto")))
         self.events: queue.Queue[dict] = queue.Queue()
         self.tweens: list[list] = []
         self.ids = itertools.count()
@@ -170,8 +190,11 @@ class App:
         self.menu_open = False
         self.thumbs: list[dict] = []             # gallery tiles, newest first
         self.gal_offset = 0.0
-        self.thumb_jobs: queue.Queue[str] = queue.Queue()
+        self.thumb_jobs: queue.Queue[tuple] = queue.Queue()
         self.note = {"count": 0, "bytes": 0, "phones": set(), "due": False}
+        self.feed_data: list[tuple] = []        # what the feed lines say, so a theme/language switch can redraw them
+        self.history_win: HistoryWindow | None = None
+        self.support_win: tk.Toplevel | None = None
 
         folder = self.cfg["folder"]
         try:
@@ -197,7 +220,7 @@ class App:
         try:
             self.server.start(int(self.cfg.get("port", 8765)), ssl_context=self.ssl_context)
         except OSError as exc:
-            messagebox.showerror(config.APP_NAME, f"Couldn't start the receiver:\n{exc}")
+            messagebox.showerror(config.APP_NAME, _("Couldn't start the receiver:\n{error}", error=exc))
             raise SystemExit(1)
 
         self._setup_window()
@@ -209,15 +232,13 @@ class App:
         root.bind("<Control-v>", lambda _e: self._send_clipboard())
         root.bind("<Escape>", lambda _e: self._close_menu())
         self._build_context_menu()
-        self.c.bind("<Button-3>", self._show_context_menu)          # right-click anywhere in the window
-        root.bind("<Shift-F10>", self._show_context_menu)           # keyboard equivalent
+        root.bind("<Shift-F10>", self._show_context_menu)           # keyboard equivalent of right-click
         for keysym in ("<App>", "<Menu>"):                          # the keyboard's menu key (name varies by OS)
             try:
                 root.bind(keysym, self._show_context_menu)
             except tk.TclError:
                 pass
-        self.drop = winextras.FileDrop(self.c, lambda paths: self.events.put({"type": "ui", "action": "drop",
-                                                                               "paths": paths}))
+        self._hook_drop()
         threading.Thread(target=self._thumb_worker, name="thumbs", daemon=True).start()
         if start_hidden and self.tray_ok:
             root.withdraw()
@@ -226,6 +247,11 @@ class App:
         updater.cleanup_after_update()
         root.after(15000, updater.cleanup_after_update)   # in case the old copy was still closing
         root.after(4000, self._schedule_update_check)
+        root.after(3000, self._watch_system_theme)
+
+    def _hook_drop(self) -> None:
+        self.drop = winextras.FileDrop(self.c, lambda paths: self.events.put({"type": "ui", "action": "drop",
+                                                                               "paths": paths}))
 
     # ---- small shared helpers (also used by the settings panel and update dialog) ------------
     def now(self) -> float:
@@ -272,10 +298,19 @@ class App:
         fill, hover = (ACCENT, ACCENT_DARK) if primary else (CARD, CREAM_HOVER)
         bg = self._rr(x1, y1, x2, y2, (y2 - y1) / 2, fill=fill, outline="", tags=tag)
         self.c.create_text(self.p((x1 + x2) / 2), self.p((y1 + y2) / 2), text=text, tags=tag,
-                           font=(FONT, 9, "bold"), fill="#1c1917")
+                           font=(FONT, 9, "bold"), fill=ON_ACCENT if primary else INK)
         self._clickable(tag, command)
         self.c.tag_bind(tag, "<Enter>", lambda _e: self.c.itemconfigure(bg, fill=hover), add="+")
         self.c.tag_bind(tag, "<Leave>", lambda _e: self.c.itemconfigure(bg, fill=fill), add="+")
+
+    def _fit(self, item: int, width: float, size: int, weight: str = "bold") -> None:
+        """Shrink a label's font until it fits (translations can be longer than the English)."""
+        while size > 7:
+            x1, _y1, x2, _y2 = self.c.bbox(item)
+            if (x2 - x1) / self.scale <= width:
+                return
+            size -= 1
+            self.c.itemconfigure(item, font=(FONT, size, weight))
 
     # ---- scene -----------------------------------------------------------------------------
     def _setup_window(self) -> None:
@@ -290,8 +325,19 @@ class App:
                 r.iconphoto(True, tk.PhotoImage(file=os.path.join(ASSETS, "logo-256.png")))
         except tk.TclError:
             pass
-        self.c = tk.Canvas(r, width=self.p(W), height=self.p(H), bg=BG, highlightthickness=0)
+        self._make_canvas()
+        r.update_idletasks()
+        winextras.set_dark_titlebar(r, theme.dark)
+
+    def _make_canvas(self) -> None:
+        self.c = tk.Canvas(self.root, width=self.p(W), height=self.p(H), bg=BG, highlightthickness=0)
         self.c.pack()
+        c = self.c
+        c.bind("<MouseWheel>", self._gallery_wheel)
+        c.bind("<Button-4>", lambda e: self._gallery_scroll(-1))
+        c.bind("<Button-5>", lambda e: self._gallery_scroll(1))
+        c.bind("<Button-1>", self._click_anywhere, add="+")
+        c.bind("<Button-3>", self._show_context_menu)          # right-click anywhere in the window
 
     def _draw_scene(self) -> None:
         c, p = self.c, self.p
@@ -301,15 +347,15 @@ class App:
         self.logo_img = tk.PhotoImage(file=os.path.join(ASSETS, "logo-256.png")).subsample(shrink)
         self.logo = c.create_image(p(52), p(48), image=self.logo_img)
         c.create_text(p(90), p(34), text="ShutterShuttle", anchor="w", font=(FONT, 20, "bold"), fill=INK)
-        c.create_text(p(91), p(62), text="Phone photos, straight to this PC.", anchor="w",
+        c.create_text(p(91), p(62), text=_("Phone photos, straight to this PC."), anchor="w",
                       font=(FONT, 10), fill=MUTED)
 
         # Update pill (appears when a new version is waiting) and the settings gear
-        self._rr(318, 32, 410, 60, 14, fill="#FDE7F1", outline=PINK, width=p(1.5), tags=("updpill", "updpill_bg"))
-        self.upd_text = c.create_text(p(364), p(46), text="★ Update", font=(FONT, 9, "bold"), fill=PINK, tags="updpill")
+        self._rr(318, 32, 410, 60, 14, fill=PILL_BG, outline=PINK, width=p(1.5), tags=("updpill", "updpill_bg"))
+        self.upd_text = c.create_text(p(364), p(46), text=_("★ Update"), font=(FONT, 9, "bold"), fill=PINK, tags="updpill")
         c.itemconfigure("updpill", state="hidden")
         self._clickable("updpill", lambda: self._open_update_dialog(force=True))
-        gear_bg = c.create_oval(p(420), p(30), p(452), p(62), fill=CARD, outline="#F8DDB0", width=p(1.5), tags="gear")
+        gear_bg = c.create_oval(p(420), p(30), p(452), p(62), fill=CARD, outline=CARD_EDGE, width=p(1.5), tags="gear")
         self.gear = c.create_text(p(436), p(46), text="⚙", font=(FONT, 14), fill=ACCENT_DARK, tags="gear")
         self._clickable("gear", self._open_settings)
         c.tag_bind("gear", "<Enter>", lambda _e: c.itemconfigure(gear_bg, fill=CREAM), add="+")
@@ -317,29 +363,32 @@ class App:
 
         # Send to phone: pick files on the PC, they show up on the phone page
         send_bg = self._rr(462, 30, 592, 62, 16, fill=ACCENT, outline="", tags="send")
-        self._rr(478, 38, 490, 55, 3, fill="", outline="#1c1917", width=p(1.6), tags="send")   # little phone
-        c.create_line(p(482), p(52), p(486), p(52), fill="#1c1917", width=p(1.4), tags="send")
-        c.create_text(p(538), p(46), text="Send to phone", font=(FONT, 9, "bold"), fill="#1c1917", tags="send")
+        self._rr(478, 38, 490, 55, 3, fill="", outline=ON_ACCENT, width=p(1.6), tags="send")   # little phone
+        c.create_line(p(482), p(52), p(486), p(52), fill=ON_ACCENT, width=p(1.4), tags="send")
+        send_text = c.create_text(p(540), p(46), text=_("Send to phone"), font=(FONT, 9, "bold"), fill=ON_ACCENT,
+                                  tags="send")
+        self._fit(send_text, 92, 9)
         self._clickable("send", self._toggle_menu)
         c.tag_bind("send", "<Enter>", lambda _e: c.itemconfigure(send_bg, fill=ACCENT_DARK), add="+")
         c.tag_bind("send", "<Leave>", lambda _e: c.itemconfigure(send_bg, fill=ACCENT), add="+")
         self.badge_bg = c.create_oval(0, 0, 0, 0, fill=PINK, outline=BG, width=p(2), tags="badge", state="hidden")
-        self.badge_text = c.create_text(p(590), p(31), text="", font=(FONT, 8, "bold"), fill=CARD, tags="badge",
+        self.badge_text = c.create_text(p(590), p(31), text="", font=(FONT, 8, "bold"), fill=PAPER, tags="badge",
                                         state="hidden")
         self._clickable("badge", self._clear_outbox)
 
         # Support button: a heart that beats now and then
-        self._rr(604, 30, 700, 62, 16, fill=CARD, outline="#F9D3E5", width=p(1.5), tags="support")
+        self._rr(604, 30, 700, 62, 16, fill=CARD, outline=SUPPORT_EDGE, width=p(1.5), tags="support")
         self.heart = c.create_text(p(628), p(46), text="♥", font=(FONT, 13), fill=PINK, tags="support")
-        c.create_text(p(664), p(46), text="Support", font=(FONT, 9, "bold"), fill=INK, tags="support")
+        support_text = c.create_text(p(664), p(46), text=_("Support"), font=(FONT, 9, "bold"), fill=INK, tags="support")
+        self._fit(support_text, 54, 9)
         self._clickable("support", self._open_support)
-        self.support_win: tk.Toplevel | None = None
 
         # QR card
-        self._rr(28, 101, 288, 421, 22, fill="#F3E3C8", outline="")
-        self._rr(24, 96, 284, 416, 22, fill=CARD, outline="#F8DDB0", width=p(2))
-        c.create_rectangle(p(40), p(112), p(268), p(340), fill=CARD, outline="", tags="qr")
-        c.create_text(p(154), p(360), text="Scan with your iPhone camera", font=(FONT, 11, "bold"), fill=INK)
+        self._rr(28, 101, 288, 421, 22, fill=CARD_SHADOW, outline="")
+        self._rr(24, 96, 284, 416, 22, fill=CARD, outline=CARD_EDGE, width=p(2))
+        self._rr(40, 112, 268, 340, 12, fill=QR_BG, outline="", tags="qr")
+        scan = c.create_text(p(154), p(360), text=_("Scan with your iPhone camera"), font=(FONT, 11, "bold"), fill=INK)
+        self._fit(scan, 244, 11)
         self.subcaption = c.create_text(p(164), p(386), font=(FONT, 9), fill=MUTED, tags="net")
         self.ping_ring = c.create_oval(0, 0, 0, 0, outline=OK, width=p(1.5))
         self.ping_dot = c.create_oval(0, 0, 0, 0, fill=OK, outline="")
@@ -351,49 +400,52 @@ class App:
         # Dotted flight path from the card to the folder
         fx, fy = FOLDER
         self.path = c.create_line(p(FLIGHT_FROM[0] + 6), p(FLIGHT_FROM[1]), p(FLIGHT_VIA[0]), p(FLIGHT_VIA[1] + 40),
-                                  p(fx - 58), p(fy - 10), smooth=True, fill="#EBCB98", width=p(3),
+                                  p(fx - 58), p(fy - 10), smooth=True, fill=PATH, width=p(3),
                                   dash=(2, 8), capstyle="round")
 
         self._draw_folder(fx, fy)
 
         # Counter + feed
         self.counter = c.create_text(p(fx), p(246), text="0", font=(FONT, 34, "bold"), fill=INK)
-        self.counter_label = c.create_text(p(fx), p(276), text="files landed", font=(FONT, 10), fill=MUTED)
+        self.counter_label = c.create_text(p(fx), p(276), text=_("files landed"), font=(FONT, 10), fill=MUTED)
         self.status = c.create_text(p(fx), p(STATUS_Y), text="", font=(FONT, 10), fill=MUTED)
 
         # Destination pill
         self._rr(316, 380, 700, 416, 18, fill=CREAM, outline="")
         self.folder_label = c.create_text(p(334), p(398), anchor="w", font=(FONT, 9), fill=INK,
                                           text=shorten(self.server.folder, 34, keep_end=True))
-        self._pill_button(556, 385, 626, 411, "Change", self._choose_folder, primary=True)
-        self._pill_button(632, 385, 694, 411, "Open", lambda: reveal(self.server.folder))
+        self._pill_button(556, 385, 626, 411, _("Change"), self._choose_folder, primary=True)
+        self._pill_button(632, 385, 694, 411, _("Open"), lambda: reveal(self.server.folder))
 
         # Gallery strip of recent arrivals (scroll with the mouse wheel)
         gx1, gy1, gx2, gy2 = GALLERY
         self._rr(gx1, gy1, gx2, gy2, 18, fill=CREAM, outline="")
-        c.create_text(p(gx1 + 16), p(gy1 + 13), text="RECENT ARRIVALS", anchor="w", font=(FONT, 7, "bold"), fill=MUTED)
+        self.gal_label = c.create_text(p(gx1 + 16), p(gy1 + 13), text=_("RECENT ARRIVALS"), anchor="w",
+                                       font=(FONT, 7, "bold"), fill=MUTED)
+        hist = c.create_text(p(gx2 - 16), p(gy1 + 13), text=_("History →"), anchor="e", font=(FONT, 8, "bold"),
+                             fill=ACCENT_DARK, tags="histlink")
+        self._clickable("histlink", self._open_history)
+        c.tag_bind("histlink", "<Enter>", lambda _e: c.itemconfigure(hist, fill=DEEP), add="+")
+        c.tag_bind("histlink", "<Leave>", lambda _e: c.itemconfigure(hist, fill=ACCENT_DARK), add="+")
         self.gal_empty = c.create_text(
             p((gx1 + gx2) / 2), p(gy1 + 56), font=(FONT, 9), fill=MUTED,
-            text="Photos you receive will show up here  ·  drop files on this window to send them to your phone")
+            text=_("Photos you receive will show up here  ·  drop files on this window to send them to your phone"))
+        self._fit(self.gal_empty, gx2 - gx1 - 24, 9, "normal")
         c.create_rectangle(p(gx1 + 2), p(gy1 + 22), p(GAL_LEFT - 1), p(gy2 - 4), fill=CREAM, outline="", tags="galmask")
         c.create_rectangle(p(GAL_RIGHT + 1), p(gy1 + 22), p(gx2 - 2), p(gy2 - 4), fill=CREAM, outline="", tags="galmask")
-        c.bind("<MouseWheel>", self._gallery_wheel)
-        c.bind("<Button-4>", lambda e: self._gallery_scroll(-1))
-        c.bind("<Button-5>", lambda e: self._gallery_scroll(1))
-        c.bind("<Button-1>", self._click_anywhere, add="+")
 
     def _draw_folder(self, fx: float, fy: float) -> None:
         def rr(x1, y1, x2, y2, r, fill, extra=()):
             self._rr(fx + x1, fy + y1, fx + x2, fy + y2, r, fill=fill, outline="", tags=("folder", *extra))
         rr(-62, -56, -14, -30, 9, ACCENT_DARK)                       # tab
         rr(-62, -44, 62, 44, 14, ACCENT_DARK)                        # back
-        rr(-44, -36, 40, 6, 4, CARD)                                  # a photo peeking out
+        rr(-44, -36, 40, 6, 4, PAPER)                                 # a photo peeking out
         self.c.create_oval(self.p(fx + 14), self.p(fy - 30), self.p(fx + 28), self.p(fy - 16),
                            fill=ACCENT, outline="", tags="folder")
         rr(-62, -20, 62, 44, 14, ACCENT, ("folder_front",))          # front flap
 
     def _update_subcaption(self) -> None:
-        text = "Same Wi-Fi as this PC"
+        text = _("Same Wi-Fi as this PC")
         if len(self.addresses) > 1:
             text += f"  ·  {self.addresses[self.addr_index]} ▾"
         self.c.itemconfigure(self.subcaption, text=text)
@@ -419,7 +471,7 @@ class App:
                     while x < n and row[x]:
                         x += 1
                     c.create_rectangle(round(ox + start * cell), round(oy + y * cell), round(ox + x * cell),
-                                       round(oy + (y + 1) * cell), fill=INK, outline="", tags=("qr", "qrmod"))
+                                       round(oy + (y + 1) * cell), fill=QR_INK, outline="", tags=("qr", "qrmod"))
                 else:
                     x += 1
 
@@ -468,10 +520,10 @@ class App:
             self.ants = (self.ants - 1) % 10
             c.itemconfigure(self.path, dashoffset=self.ants, fill=ACCENT)
         else:
-            c.itemconfigure(self.path, fill="#EBCB98")
+            c.itemconfigure(self.path, fill=PATH)
 
         if not (self.count or self.active or self.feed or self.sent_count):
-            c.itemconfigure(self.status, text="Waiting for your phone" + "." * (int(t * 2) % 4))
+            c.itemconfigure(self.status, text=_("Waiting for your phone") + "." * (int(t * 2) % 4))
 
         beat = (t % 6.0) / 0.9                                                # heart: lub-dub every 6 s
         pulse = math.sin(math.pi * beat * 2) if beat < 1 else 0
@@ -481,7 +533,7 @@ class App:
             c.itemconfigure(self.heart, font=(FONT, size))
 
         if c.itemcget(self.upd_text, "state") != "hidden":                       # update pill breathes
-            c.itemconfigure("updpill_bg", fill=mix("#FDE7F1", "#FBCFE3", 0.5 + 0.5 * math.sin(t * 3)))
+            c.itemconfigure("updpill_bg", fill=mix(PILL_BG, PILL_BG2, 0.5 + 0.5 * math.sin(t * 3)))
 
         for hook in self.frame_hooks[:]:
             try:
@@ -517,7 +569,7 @@ class App:
         ex, ey = FOLDER[0], FOLDER[1] + 4
         if outgoing:
             sx, sy, ex, ey = ex, ey - 14, sx, sy
-        self._rr(sx - 18, sy - 15, sx + 18, sy + 15, 5, fill=CARD, outline="#E2CFAF", width=p(1.5), tags=tag)
+        self._rr(sx - 18, sy - 15, sx + 18, sy + 15, 5, fill=PAPER, outline=TILE_EDGE, width=p(1.5), tags=tag)
         c.create_oval(p(sx + 3), p(sy - 10), p(sx + 11), p(sy - 2), fill=ACCENT, outline="", tags=tag)
         c.create_polygon(p(sx - 13), p(sy + 10), p(sx - 3), p(sy - 3), p(sx + 4), p(sy + 5), p(sx + 8), p(sy + 1),
                          p(sx + 13), p(sy + 10), fill=DEEP, outline="", tags=tag)
@@ -573,7 +625,7 @@ class App:
     def _confetti(self, x: float, y: float, n: int = 24) -> None:
         c, p = self.c, self.p
         bits = []
-        for _ in range(n):
+        for _i in range(n):
             size = random.uniform(3.5, 7)
             shape = c.create_oval if random.random() < 0.4 else c.create_rectangle
             item = shape(p(x), p(y), p(x + size), p(y + size * random.uniform(0.6, 1.4)),
@@ -593,13 +645,16 @@ class App:
 
     def _pop_counter(self) -> None:
         self.c.itemconfigure(self.counter, text=f"{self.count:,}")
-        self.c.itemconfigure(self.counter_label, text="file landed" if self.count == 1 else "files landed")
+        self.c.itemconfigure(self.counter_label, text=_("file landed") if self.count == 1 else _("files landed"))
         self.animate(0.4, lambda q: self.c.itemconfigure(
             self.counter, font=(FONT, 34 + round(14 * math.sin(math.pi * q)), "bold"),
             fill=mix(INK, DEEP, math.sin(math.pi * q))), ease=linear)
 
-    def _add_feed(self, text: str, color: str, path: str | None = None, action=None) -> None:
+    def _add_feed(self, text: str, color: str, path: str | None = None, action=None, animate: bool = True) -> None:
         c, p = self.c, self.p
+        if animate:
+            self.feed_data.insert(0, (text, color, path, action))
+            del self.feed_data[len(FEED_Y):]
         fx = FOLDER[0]
         # Older lines slide down a slot; the oldest drops off.
         for i, item in enumerate(list(self.feed)):
@@ -608,16 +663,27 @@ class App:
                 self.feed.remove(item)
                 continue
             y0, y1 = FEED_Y[i], FEED_Y[i + 1]
-            self.animate(0.3, lambda q, it=item, a=y0, b=y1: c.coords(it, c.coords(it)[0], p(a + (b - a) * q)))
-            c.itemconfigure(item, fill=mix(c.itemcget(item, "fill"), BG, 0.35))
-        item = c.create_text(p(fx + 40), p(FEED_Y[0]), text=shorten(text, 46), font=(FONT, 10), fill=ACCENT)
+            if animate:
+                self.animate(0.3, lambda q, it=item, a=y0, b=y1: c.coords(it, c.coords(it)[0], p(a + (b - a) * q)))
+            else:
+                c.coords(item, c.coords(item)[0], p(y1))
+        item = c.create_text(p(fx + (40 if animate else 0)), p(FEED_Y[0]), text=shorten(text, 50), font=(FONT, 10),
+                             fill=ACCENT if animate else color)
         self.feed.insert(0, item)
-        self.animate(0.45, lambda q: (c.coords(item, p(fx + 40 * (1 - q)), c.coords(item)[1]),
-                                      c.itemconfigure(item, fill=mix(ACCENT, color, q))))
+        self._fade_feed()
+        if animate:
+            self.animate(0.45, lambda q: (c.coords(item, p(fx + 40 * (1 - q)), c.coords(item)[1]),
+                                          c.itemconfigure(item, fill=mix(ACCENT, color, q))))
         if path or action:
             tag = f"feed{next(self.ids)}"
             c.addtag_withtag(tag, item)
             self._clickable(tag, action or (lambda: os.path.exists(path) and reveal(path, select=True)))
+
+    def _fade_feed(self) -> None:
+        """Older feed lines fade a step per position (from their own colour, so it never compounds)."""
+        for i, item in enumerate(self.feed[1:], start=1):
+            if i < len(self.feed_data):
+                self.c.itemconfigure(item, fill=mix(self.feed_data[i][1], BG, 0.3 * i))
 
     def _toast(self, text: str) -> None:
         c, p = self.c, self.p
@@ -637,7 +703,7 @@ class App:
             return
         p = lambda n: round(self.p(n))  # noqa: E731
         win = self.support_win = tk.Toplevel(self.root, bg=BG, padx=p(22), pady=p(18))
-        win.title("Support ShutterShuttle")
+        win.title(_("Support ShutterShuttle"))
         win.resizable(False, False)
         win.transient(self.root)
         try:
@@ -648,7 +714,8 @@ class App:
         def button(parent, text, command, primary=False, **kw):
             fill, hover = (ACCENT, ACCENT_DARK) if primary else (CREAM, CREAM_HOVER)
             b = tk.Button(parent, text=text, command=command, relief="flat", borderwidth=0, cursor="hand2",
-                          font=(FONT, 9, "bold"), bg=fill, fg="#1c1917", activebackground=hover,
+                          font=(FONT, 9, "bold"), bg=fill, fg=ON_ACCENT if primary else INK, activebackground=hover,
+                          activeforeground=ON_ACCENT if primary else INK,
                           padx=p(12), pady=p(4), **kw)
             b.bind("<Enter>", lambda _e: b.configure(bg=hover))
             b.bind("<Leave>", lambda _e: b.configure(bg=fill))
@@ -657,15 +724,15 @@ class App:
         head = tk.Frame(win, bg=BG)
         head.pack(fill="x")
         tk.Label(head, text="♥", font=(FONT, 18), fg=PINK, bg=BG).pack(side="left")
-        tk.Label(head, text=" Support ShutterShuttle", font=(FONT, 14, "bold"), fg=INK, bg=BG).pack(side="left")
-        tk.Label(win, text="ShutterShuttle is free and open source. If it saved you a few emails to "
-                           "yourself, chipping in keeps it going. Thank you!",
+        tk.Label(head, text=" " + _("Support ShutterShuttle"), font=(FONT, 14, "bold"), fg=INK, bg=BG).pack(side="left")
+        tk.Label(win, text=_("ShutterShuttle is free and open source. If it saved you a few emails to "
+                             "yourself, chipping in keeps it going. Thank you!"),
                  font=(FONT, 9), fg=MUTED, bg=BG, wraplength=p(360), justify="left").pack(anchor="w", pady=(p(4), p(12)))
 
-        button(win, "♥  Sponsor on GitHub", lambda: webbrowser.open(support.GITHUB_SPONSORS),
+        button(win, _("♥  Sponsor on GitHub"), lambda: webbrowser.open(support.GITHUB_SPONSORS),
                primary=True).pack(fill="x", ipady=p(4))
 
-        tk.Label(win, text="Or send crypto", font=(FONT, 10, "bold"), fg=INK, bg=BG).pack(anchor="w", pady=(p(14), p(4)))
+        tk.Label(win, text=_("Or send crypto"), font=(FONT, 10, "bold"), fg=INK, bg=BG).pack(anchor="w", pady=(p(14), p(4)))
         for label, address in support.CRYPTO:
             row = tk.Frame(win, bg=BG)
             row.pack(fill="x", pady=p(2))
@@ -674,19 +741,20 @@ class App:
             line.pack(fill="x")
             value = tk.StringVar(value=address)
             tk.Entry(line, textvariable=value, state="readonly", relief="flat", font=("Consolas", 8),
-                     readonlybackground=CARD, fg=INK, width=44).pack(side="left", fill="x", expand=True, ipady=p(3))
+                     readonlybackground=CARD, fg=INK, width=44, highlightthickness=0).pack(side="left", fill="x", expand=True, ipady=p(3))
 
             def copy(a=address, holder=line) -> None:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(a)
                 b = holder.copy_button  # type: ignore[attr-defined]
-                b.configure(text="Copied ✓")
-                win.after(1200, lambda: b.winfo_exists() and b.configure(text="Copy"))
-            line.copy_button = button(line, "Copy", copy, width=7)  # type: ignore[attr-defined]
+                b.configure(text=_("Copied ✓"))
+                win.after(1200, lambda: b.winfo_exists() and b.configure(text=_("Copy")))
+            line.copy_button = button(line, _("Copy"), copy, width=9)  # type: ignore[attr-defined]
             line.copy_button.pack(side="left", padx=(p(6), 0))  # type: ignore[attr-defined]
 
         # Centre over the main window and fade in
         self.center(win)
+        winextras.set_dark_titlebar(win, theme.dark)
         try:
             win.attributes("-alpha", 0.0)
             self.animate(0.22, lambda q: win.winfo_exists() and win.attributes("-alpha", q))
@@ -697,13 +765,13 @@ class App:
     def _copy_link(self) -> None:
         self.root.clipboard_clear()
         self.root.clipboard_append(self.url)
-        self._toast("Link copied")
+        self._toast(_("Link copied"))
 
     def _next_address(self) -> None:
         self.addr_index = (self.addr_index + 1) % len(self.addresses)
         self._refresh_qr()
         self._update_subcaption()
-        self._toast(f"Using {self.addresses[self.addr_index]}")
+        self._toast(_("Using {ip}", ip=self.addresses[self.addr_index]))
 
     # ---- send to phone: a little menu (files / clipboard text) -----------------------------
     def _toggle_menu(self) -> None:
@@ -711,11 +779,11 @@ class App:
             return self._close_menu()
         self.menu_open = True
         c, p = self.c, self.p
-        x1, y1, x2, y2 = 462, 70, 652, 176
-        self._rr(x1 + 3, y1 + 5, x2 + 3, y2 + 5, 16, fill="#EEDCC0", outline="", tags="menu")
-        self._rr(x1, y1, x2, y2, 16, fill=CARD, outline="#F8DDB0", width=p(1.5), tags="menu")
-        rows = [("Photos & files…", "Pick files to send", self._send_files, "▣"),
-                ("Clipboard text", "Send what you copied (Ctrl+V)", self._send_clipboard, "✎")]
+        x1, y1, x2, y2 = 440, 70, 660, 176
+        self._rr(x1 + 3, y1 + 5, x2 + 3, y2 + 5, 16, fill=MENU_SHADOW, outline="", tags="menu")
+        self._rr(x1, y1, x2, y2, 16, fill=CARD, outline=CARD_EDGE, width=p(1.5), tags="menu")
+        rows = [(_("Photos & files…"), _("Pick files to send"), self._send_files, "▣"),
+                (_("Clipboard text"), _("Send what you copied (Ctrl+V)"), self._send_clipboard, "✎")]
         for i, (title, sub, cmd, icon) in enumerate(rows):
             ry = y1 + 8 + i * 44
             tag = f"menurow{i}"
@@ -723,14 +791,16 @@ class App:
             c.create_oval(p(x1 + 14), p(ry + 6), p(x1 + 42), p(ry + 34), fill=CREAM, outline="", tags=("menu", tag))
             c.create_text(p(x1 + 28), p(ry + 20), text=icon, font=(FONT, 11, "bold"), fill=ACCENT_DARK,
                           tags=("menu", tag))
-            c.create_text(p(x1 + 52), p(ry + 13), text=title, anchor="w", font=(FONT, 9, "bold"), fill=INK,
-                          tags=("menu", tag))
-            c.create_text(p(x1 + 52), p(ry + 28), text=sub, anchor="w", font=(FONT, 8), fill=MUTED,
-                          tags=("menu", tag))
+            t1 = c.create_text(p(x1 + 52), p(ry + 13), text=title, anchor="w", font=(FONT, 9, "bold"), fill=INK,
+                               tags=("menu", tag))
+            t2 = c.create_text(p(x1 + 52), p(ry + 28), text=sub, anchor="w", font=(FONT, 8), fill=MUTED,
+                               tags=("menu", tag))
+            self._fit(t1, x2 - x1 - 62, 9)
+            self._fit(t2, x2 - x1 - 62, 8, "normal")
             self._clickable(tag, lambda cmd=cmd: (self._close_menu(), cmd()))
             c.tag_bind(tag, "<Enter>", lambda _e, b=bg: c.itemconfigure(b, fill=CREAM), add="+")
             c.tag_bind(tag, "<Leave>", lambda _e, b=bg: c.itemconfigure(b, fill=CARD), add="+")
-        c.create_text(p((x1 + x2) / 2), p(y2 - 9), text="or drag files onto this window", font=(FONT, 7),
+        c.create_text(p((x1 + x2) / 2), p(y2 - 9), text=_("or drag files onto this window"), font=(FONT, 7),
                       fill=MUTED, tags="menu")
         state = {"y": -10.0}
         c.move("menu", 0, p(-10))
@@ -753,23 +823,23 @@ class App:
 
     def _send_files(self) -> None:
         paths = filedialog.askopenfilenames(
-            parent=self.root, title="Pick photos or videos to send to your phone", initialdir=self.server.folder,
-            filetypes=[("Photos & videos", "*.jpg *.jpeg *.png *.heic *.heif *.gif *.webp *.mov *.mp4 *.m4v"),
-                       ("All files", "*.*")])
+            parent=self.root, title=_("Pick photos or videos to send to your phone"), initialdir=self.server.folder,
+            filetypes=[(_("Photos & videos"), "*.jpg *.jpeg *.png *.heic *.heif *.gif *.webp *.mov *.mp4 *.m4v"),
+                       (_("All files"), "*.*")])
         if paths:
             self._share(list(paths))
 
     def _share(self, paths: list[str]) -> None:
         files = winextras.expand_paths(paths)
         if not files:
-            self._toast("Nothing to send there")
+            self._toast(_("Nothing to send there"))
             return
         added = self.server.share(files)
         self._update_badge()
         if not added:
-            self._toast("Already on its way")
+            self._toast(_("Already on its way"))
             return
-        self._toast(f"{added:,} ready on your phone" if added > 1 else "1 file ready on your phone")
+        self._toast(plural(added, "1 file ready on your phone", "{n} ready on your phone"))
         if not self.hidden:
             for i in range(min(added, 4)):
                 self.root.after(i * 220, lambda: self._launch_flight(outgoing=True))
@@ -780,14 +850,16 @@ class App:
         except tk.TclError:
             text = ""
         if not text.strip():
-            self._toast("Copy some text first")
+            self._toast(_("Copy some text first"))
             return
         if self.server.share_text(text):
+            history.record("out", "text", text=text.strip())
+            self._history_changed()
             self._update_badge()
-            self._toast("Text sent to your phone")
+            self._toast(_("Text sent to your phone"))
             self._launch_flight(outgoing=True)
         else:
-            self._toast("Already on its way")
+            self._toast(_("Already on its way"))
 
     def _update_badge(self) -> None:
         n = len(self.server.outbox)
@@ -803,29 +875,31 @@ class App:
 
     def _clear_outbox(self) -> None:
         n = len(self.server.outbox)
-        if n and messagebox.askyesno(config.APP_NAME, f"Stop offering {n:,} item{'s' if n != 1 else ''} to your "
-                                     "phone?\n\nNothing is deleted. They just disappear from the phone page.",
-                                     parent=self.root):
+        question = plural(n, "Stop offering 1 item to your phone?\n\nNothing is deleted. It just disappears from the "
+                             "phone page.", "Stop offering {n} items to your phone?\n\nNothing is deleted. They just "
+                                            "disappear from the phone page.")
+        if n and messagebox.askyesno(config.APP_NAME, question, parent=self.root):
             self.server.clear_outbox()
             self._update_badge()
 
     # ---- right-click menu --------------------------------------------------------------------
     def _build_context_menu(self) -> None:
         m = self.ctx = tk.Menu(self.root, tearoff=0, font=(FONT, 10), bg=CARD, fg=INK, activebackground=CREAM,
-                               activeforeground=INK, relief="flat", borderwidth=1)
-        m.add_command(label="📤  Send photos & files to phone…", command=self._send_files)
-        m.add_command(label="📋  Send clipboard text to phone", command=self._send_clipboard, accelerator="Ctrl+V")
+                               activeforeground=INK, relief="flat", borderwidth=1, disabledforeground=MUTED)
+        m.add_command(label=_("📤  Send photos & files to phone…"), command=self._send_files)
+        m.add_command(label=_("📋  Send clipboard text to phone"), command=self._send_clipboard, accelerator="Ctrl+V")
         m.add_separator()
-        m.add_command(label="📂  Open photos folder", command=lambda: reveal(self.server.folder))
-        m.add_command(label="🗂  Change photos folder…", command=self._choose_folder)
-        m.add_command(label="🔗  Copy phone link", command=self._copy_link)
+        m.add_command(label=_("📂  Open photos folder"), command=lambda: reveal(self.server.folder))
+        m.add_command(label=_("🗂  Change photos folder…"), command=self._choose_folder)
+        m.add_command(label=_("🔗  Copy phone link"), command=self._copy_link)
+        m.add_command(label=_("🕘  History"), command=self._open_history)
         m.add_separator()
-        m.add_command(label="⚙  Settings", command=self._open_settings)
-        m.add_command(label="✨  Check for updates", command=self._check_updates_from_menu)
-        m.add_command(label="♥  Support ShutterShuttle", command=self._open_support)
+        m.add_command(label=_("⚙  Settings"), command=self._open_settings)
+        m.add_command(label=_("✨  Check for updates"), command=self._check_updates_from_menu)
+        m.add_command(label=_("♥  Support ShutterShuttle"), command=self._open_support)
         m.add_separator()
-        m.add_command(label="⤓  Hide to tray", command=self._close_window)
-        m.add_command(label="✕  Quit", command=self._quit)
+        m.add_command(label=_("⤓  Hide to tray"), command=self._close_window)
+        m.add_command(label=_("✕  Quit"), command=self._quit)
         self.ctx_hide_index = m.index("end") - 1
 
     def _show_context_menu(self, e) -> None:
@@ -844,7 +918,7 @@ class App:
     def _check_updates_from_menu(self) -> None:
         in_view = self.root.state() == "normal"
         if in_view:
-            self._toast("Checking for updates…")
+            self._toast(_("Checking for updates…"))
 
         def done(message: str) -> None:
             if self.root.state() == "normal":
@@ -865,11 +939,80 @@ class App:
         self.cfg[key] = value
         config.save(self.cfg)
 
+    def set_theme(self, choice: str) -> None:
+        self.cfg["theme"] = choice
+        config.save(self.cfg)
+        if theme.set_dark(theme.resolve(choice)):
+            self._rebuild_ui()
+            self._toast(_("Dark mode on") if theme.dark else _("Light mode on"))
+
+    def set_language(self, choice: str) -> None:
+        self.cfg["language"] = choice
+        config.save(self.cfg)
+        before = i18n.current()
+        if i18n.set_language(choice) != before:
+            self._rebuild_ui()
+
+    def _watch_system_theme(self) -> None:
+        """Theme set to Auto: follow Windows when it switches between light and dark."""
+        try:
+            if self.cfg.get("theme", "auto") == "auto" and not self.hidden and \
+                    theme.set_dark(theme.resolve("auto")):
+                self._rebuild_ui()
+        except Exception:  # noqa: BLE001
+            log("theme watch failed:\n" + traceback.format_exc())
+        self.root.after(3000, self._watch_system_theme)
+
+    def _rebuild_ui(self) -> None:
+        """Redraw the whole window in the new theme or language, keeping what it was showing."""
+        reopen_settings = bool(self.settings_win and self.settings_win.exists())
+        reopen_history = bool(self.history_win and self.history_win.exists())
+        for win in (self.settings_win and self.settings_win.win, self.history_win and self.history_win.win,
+                    self.support_win):
+            try:
+                if win is not None and win.winfo_exists():
+                    win.destroy()
+            except tk.TclError:
+                pass
+        self._close_menu()
+        pill = self.c.itemcget(self.upd_text, "state") != "hidden"
+        feed = list(self.feed_data)
+        thumbs = list(reversed(self.thumbs))
+        self.tweens.clear()
+        self.flights = 0
+        self.feed = []
+        self.thumbs = []
+        self.gal_offset = 0.0
+        self.c.destroy()
+        self.root.configure(bg=BG)
+        self._make_canvas()
+        self._draw_scene()
+        self._refresh_qr()
+        self._hook_drop()
+        if self.count:
+            self.c.itemconfigure(self.counter, text=f"{self.count:,}")
+            self.c.itemconfigure(self.counter_label, text=_("file landed") if self.count == 1 else _("files landed"))
+        self._update_badge()
+        if pill:
+            self._show_update_pill()
+        for text, color, path, action in reversed(feed):
+            self._add_feed(text, color, path, action, animate=False)
+        for th in thumbs:
+            self._add_thumb(th["path"], None, phone=th.get("phone", ""), size=th.get("size", 0), photo=th["photo"],
+                            animate=False)
+        self._update_status()
+        self._build_context_menu()
+        winextras.set_dark_titlebar(self.root, theme.dark)
+        if reopen_settings:
+            self.root.after(50, lambda: setattr(self, "settings_win", SettingsPanel(self, fade=False)))
+        if reopen_history:
+            self.root.after(80, self._open_history)
+
     def set_autostart(self, value: bool):
         try:
             winextras.set_autostart(value)
         except OSError as exc:
-            messagebox.showerror(config.APP_NAME, f"Couldn't change that:\n{exc}", parent=self.root)
+            messagebox.showerror(config.APP_NAME, _("Couldn't change that:\n{error}", error=exc), parent=self.root)
             return False
         return True
 
@@ -877,35 +1020,47 @@ class App:
         self.server.token = self.cfg["token"] = ShuttleServer.new_token()
         config.save(self.cfg)
         self._refresh_qr()
-        self._toast("New link made. Scan again on your phone")
+        self._toast(_("New link made. Scan again on your phone"))
+
+    # ---- history -----------------------------------------------------------------------------
+    def _open_history(self) -> None:
+        self._close_menu()
+        if self.history_win and self.history_win.exists():
+            self.history_win.lift()
+            return
+        self.history_win = HistoryWindow(self)
+
+    def _history_changed(self) -> None:
+        if self.history_win and self.history_win.exists():
+            self.history_win.win.after(400, self.history_win.reload)
 
     # ---- gallery -----------------------------------------------------------------------------
     def _thumb_worker(self) -> None:          # background thread: decode photos, never touch Tk
         size = max(16, round(THUMB * self.scale))
         while True:
-            path = self.thumb_jobs.get()
+            path, phone, nbytes = self.thumb_jobs.get()
             image = media.thumbnail(path, size)
-            self.events.put({"type": "ui", "action": "thumb", "path": path, "image": image})
+            self.events.put({"type": "ui", "action": "thumb", "path": path, "image": image, "phone": phone,
+                             "size": nbytes})
 
-    def _add_thumb(self, path: str, image) -> None:
+    def _add_thumb(self, path: str, image, phone: str = "", size: int = 0, photo=None, animate: bool = True) -> None:
         c, p = self.c, self.p
         c.itemconfigure(self.gal_empty, state="hidden")
         tag = f"thumb{next(self.ids)}"
         x, y = GAL_LEFT, GALLERY[1] + 26
-        photo = None
-        if image is not None:
+        if image is not None and photo is None:
             try:
                 from PIL import ImageTk
                 photo = ImageTk.PhotoImage(image)
             except Exception:  # noqa: BLE001
                 photo = None
-        self._rr(x - 2, y - 2, x + THUMB + 2, y + THUMB + 2, 8, fill=CARD, outline="#EAD7B8", width=p(1),
+        self._rr(x - 2, y - 2, x + THUMB + 2, y + THUMB + 2, 8, fill=CARD, outline=TILE_EDGE, width=p(1),
                  tags=(tag, "thumbs", tag + "frame"))
         if photo is not None:
             c.create_image(p(x), p(y), image=photo, anchor="nw", tags=(tag, "thumbs"))
         else:
             kind = media.kind(path)
-            self._rr(x, y, x + THUMB, y + THUMB, 7, fill="#3A2F25" if kind == "video" else "#F3E3C8", outline="",
+            self._rr(x, y, x + THUMB, y + THUMB, 7, fill="#3A2F25" if kind == "video" else CARD_SHADOW, outline="",
                      tags=(tag, "thumbs"))
             if kind == "video":
                 c.create_polygon(p(x + 26), p(y + 22), p(x + 26), p(y + 42), p(x + 43), p(y + 32), fill=CARD,
@@ -913,11 +1068,23 @@ class App:
             ext = os.path.splitext(path)[1][1:].upper()[:4]
             c.create_text(p(x + THUMB / 2), p(y + THUMB - 9), text=ext, font=(FONT, 7, "bold"),
                           fill="#D6C7B2" if kind == "video" else MUTED, tags=(tag, "thumbs"))
-        self.thumbs.insert(0, {"tag": tag, "photo": photo, "path": path})
-        c.tag_bind(tag, "<Enter>", lambda _e: (c.configure(cursor="hand2"),
-                                               c.itemconfigure(tag + "frame", outline=ACCENT, width=p(2))))
-        c.tag_bind(tag, "<Leave>", lambda _e: (c.configure(cursor=""),
-                                               c.itemconfigure(tag + "frame", outline="#EAD7B8", width=p(1))))
+        if phone:      # which phone sent it: a coloured initial in the corner (full name on hover)
+            bx, by = x + THUMB - 9, y + THUMB - 9
+            c.create_oval(p(bx - 9), p(by - 9), p(bx + 9), p(by + 9), fill=device_color(phone), outline=PAPER,
+                          width=p(1.5), tags=(tag, "thumbs"))
+            c.create_text(p(bx), p(by), text=device_initial(phone), font=(FONT, 7, "bold"), fill="#FFFFFF",
+                          tags=(tag, "thumbs"))
+        self.thumbs.insert(0, {"tag": tag, "photo": photo, "path": path, "phone": phone, "size": size})
+        info = os.path.basename(path) + (_(" from {phone}", phone=phone) if phone else "") + \
+            (f"  ·  {human_size(size)}" if size else "")
+
+        def hover(on: bool) -> None:
+            c.configure(cursor="hand2" if on else "")
+            c.itemconfigure(tag + "frame", outline=ACCENT if on else TILE_EDGE, width=p(2 if on else 1))
+            c.itemconfigure(self.gal_label, text=shorten(info, 70) if on else _("RECENT ARRIVALS"),
+                            fill=INK if on else MUTED, font=(FONT, 8 if on else 7, "bold"))
+        c.tag_bind(tag, "<Enter>", lambda _e: hover(True))
+        c.tag_bind(tag, "<Leave>", lambda _e: hover(False))
         c.tag_bind(tag, "<Button-1>", lambda _e: os.path.exists(path) and reveal(path, select=True))
         for old in self.thumbs[60:]:          # keep memory in check
             c.delete(old["tag"])
@@ -925,6 +1092,11 @@ class App:
         # The newest drops in at the left; the rest slide right (and any scrolling resets).
         shift = THUMB_STEP + self.gal_offset
         self.gal_offset = 0.0
+        if not animate:
+            for th in self.thumbs[1:]:
+                c.move(th["tag"], p(shift), 0)
+            c.tag_raise("galmask")
+            return
         for th in self.thumbs[1:]:
             st = {"x": 0.0}
             self.animate(0.35, lambda q, t=th["tag"], st=st: (c.move(t, p(shift * q - st["x"]), 0),
@@ -953,7 +1125,7 @@ class App:
         self.animate(0.25, lambda q: (self.c.move("thumbs", self.p(delta * q - st["x"]), 0), st.update(x=delta * q)))
 
     def _choose_folder(self) -> None:
-        chosen = filedialog.askdirectory(title="Where should photos land?", initialdir=self.server.folder,
+        chosen = filedialog.askdirectory(title=_("Where should photos land?"), initialdir=self.server.folder,
                                          mustexist=False)
         if not chosen:
             return
@@ -965,7 +1137,7 @@ class App:
                 pass
             os.remove(probe)
         except OSError as exc:
-            messagebox.showerror(config.APP_NAME, f"Can't save photos there:\n{exc}")
+            messagebox.showerror(config.APP_NAME, _("Can't save photos there:\n{error}", error=exc))
             return
         self.server.folder = chosen
         self.cfg["folder"] = chosen
@@ -1009,8 +1181,8 @@ class App:
             return self._show_update_pill()
         if self.root.state() != "normal":     # in the tray: tell them, and ask when the window opens
             self._show_update_pill()
-            self.tray.notify("ShutterShuttle update",
-                             f"Version {info['version']} is ready. Open ShutterShuttle to update.")
+            self.tray.notify(_("ShutterShuttle update"),
+                             _("Version {version} is ready. Open ShutterShuttle to update.", version=info["version"]))
             return
         if self.active and not force:          # never interrupt a transfer; ask once it's finished
             self.root.after(5000, self._open_update_dialog)
@@ -1080,7 +1252,7 @@ class App:
         """Apply a burst of server events at once, so hundreds of quick photos don't swamp the animations."""
         feed: list[tuple[str, str, str | None]] = []
         new_flights = landed = sent = 0
-        errors = False
+        errors = logged = False
         hidden = self._check_hidden()
         away = not self._window_in_view()     # only tell the tray about what lands while nobody's looking
         for ev in batch:
@@ -1094,10 +1266,12 @@ class App:
             if kind == "phone":
                 self.phones[ev["id"]] = ev["name"]
                 if ev.get("new"):
-                    self._toast(f"{shorten(ev['name'], 24)} connected")
+                    self._toast(_("{name} connected", name=shorten(ev["name"], 24)))
                 continue
             if kind == "text":
                 feed.append(self._got_text(ev))
+                history.record("in", "text", text=ev["text"], phone=ev.get("phone", ""))
+                logged = True
                 continue
             if kind == "receiving":
                 self.active[uid] = [name, ev.get("size", 0), 0, ev.get("phone", "")]
@@ -1107,28 +1281,36 @@ class App:
                     self.active[uid][2] = ev.get("received", 0)
             elif kind == "sent":
                 sent += 1
-                feed.append((f"↗  {name} sent to phone", INK, None))
+                who = f"  ·  {shorten(ev['phone'], 18)}" if ev.get("phone") else ""
+                feed.append((_("↗  {name} sent to phone", name=shorten(name, 24)) + who, INK, None))
+                history.record("out", "file", name=name, size=ev.get("size", 0), phone=ev.get("phone", ""),
+                               path=ev.get("path", ""))
+                logged = True
             elif kind == "skipped":
-                feed.append((f"↺  {ev.get('count', 0):,} already here, skipped", MUTED, None))
+                feed.append((_("↺  {n} already here, skipped", n=f"{ev.get('count', 0):,}"), MUTED, None))
             else:
                 self.active.pop(uid, None)
                 if kind == "saved":
                     landed += 1
                     self.total_bytes += ev.get("size", 0)
-                    who = f"  ·  {ev['phone']}" if len(self.phones) > 1 and ev.get("phone") else ""
-                    feed.append((f"✓  {name}  ·  {human_size(ev.get('size', 0))}{who}", INK, ev.get("path")))
+                    phone = ev.get("phone", "")
+                    who = f"  ·  {shorten(phone, 18)}" if phone else ""
+                    feed.append((f"✓  {shorten(name, 24)}  ·  {human_size(ev.get('size', 0))}{who}", INK, ev.get("path")))
                     if ev.get("path"):
-                        self.thumb_jobs.put(ev["path"])
+                        self.thumb_jobs.put((ev["path"], phone, ev.get("size", 0)))
+                    history.record("in", "file", name=name, size=ev.get("size", 0), phone=phone,
+                                   path=ev.get("path", ""))
+                    logged = True
                     if away:
                         self.note["count"] += 1
                         self.note["bytes"] += ev.get("size", 0)
                         if ev.get("phone"):
                             self.note["phones"].add(ev["phone"])
                 elif kind == "duplicate":
-                    feed.append((f"↺  {name} is already here", MUTED, ev.get("path")))
+                    feed.append((_("↺  {name} is already here", name=name), MUTED, ev.get("path")))
                 elif kind == "error":
                     errors = True
-                    feed.append((f"✗  {name}: {ev.get('message', 'failed')}", BAD, None))
+                    feed.append((f"✗  {name}: {ev.get('message') or _('failed')}", BAD, None))
 
         if landed and away:
             self._notify_soon()
@@ -1149,6 +1331,8 @@ class App:
             self._shake_folder()
         for item in feed[-len(FEED_Y):]:
             self._add_feed(*item)
+        if logged:
+            self._history_changed()
         self._update_status()
 
     def _handle_update_event(self, ev: dict) -> None:
@@ -1159,13 +1343,13 @@ class App:
         elif kind == "update_checked":
             cb, self.update_cb = self.update_cb, None
             if ev["error"]:
-                message = "Couldn't reach GitHub"
+                message = _("Couldn't reach GitHub")
             elif ev["info"]:
                 self.update_info = ev["info"]
-                message = f"{ev['info']['version']} is out!"
+                message = _("{version} is out!", version=ev["info"]["version"])
                 self.root.after(0, lambda: self._open_update_dialog(force=True))
             else:
-                message = "You're up to date ✓"
+                message = _("You're up to date ✓")
             if cb:
                 cb(message)
         elif kind == "update_progress" and dlg:
@@ -1191,7 +1375,7 @@ class App:
         elif action == "send_clipboard":
             self._send_clipboard()
             if self.root.state() != "normal":
-                self.tray.notify("ShutterShuttle", "Clipboard text sent to your phone")
+                self.tray.notify("ShutterShuttle", _("Clipboard text sent to your phone"))
         elif action == "open_folder":
             reveal(self.server.folder)
         elif action == "settings":
@@ -1202,23 +1386,27 @@ class App:
         elif action == "drop":
             self._share(ev["paths"])
         elif action == "thumb":
-            self._add_thumb(ev["path"], ev["image"])
+            self._add_thumb(ev["path"], ev["image"], phone=ev.get("phone", ""), size=ev.get("size", 0))
+        elif action == "history":
+            self._show_window()
+            self.root.after(150, self._open_history)
 
     def _got_text(self, ev: dict):
-        text, phone = ev["text"], ev.get("phone") or "your phone"
+        text, phone = ev["text"], ev.get("phone") or _("your phone")
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        self._toast("Text from phone copied")
+        self._toast(_("Text from phone copied"))
         if not self._window_in_view():
-            self.tray.notify(f"Text from {phone}", "Copied to your clipboard:\n" + shorten(text, 120))
+            self.tray.notify(_("Text from {phone}", phone=phone), _("Copied to your clipboard:\n{text}",
+                                                                      text=shorten(text, 120)))
         one_line = " ".join(text.split())
         link = one_line if one_line.startswith(("http://", "https://")) and " " not in one_line else None
 
         def again() -> None:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
-            self._toast("Copied again")
-        return (f"✉  {phone}: {one_line}", "#2563EB", None, (lambda: webbrowser.open(link)) if link else again)
+            self._toast(_("Copied again"))
+        return (f"✉  {phone}: {one_line}", LINK, None, (lambda: webbrowser.open(link)) if link else again)
 
     def _window_in_view(self) -> bool:
         try:
@@ -1234,9 +1422,9 @@ class App:
     def _flush_notification(self) -> None:
         n = self.note
         if n["count"]:
-            who = " from " + ", ".join(sorted(n["phones"])) if n["phones"] else ""
-            what = "1 photo" if n["count"] == 1 else f"{n['count']:,} photos"
-            self.tray.notify("ShutterShuttle", f"{what} landed{who} ({human_size(n['bytes'])})")
+            who = _(" from {phones}", phones=", ".join(sorted(n["phones"]))) if n["phones"] else ""
+            what = plural(n["count"], "1 photo landed", "{n} photos landed")
+            self.tray.notify("ShutterShuttle", f"{what}{who} ({human_size(n['bytes'])})")
         self.note = {"count": 0, "bytes": 0, "phones": set(), "due": False}
 
     def _show_window(self) -> None:
@@ -1255,8 +1443,8 @@ class App:
             if not self.cfg.get("tray_hint_shown"):
                 self.cfg["tray_hint_shown"] = True
                 config.save(self.cfg)
-                self.tray.notify("ShutterShuttle is still running",
-                                 "It's in the tray, ready for your phone. Right-click the icon to quit.")
+                self.tray.notify(_("ShutterShuttle is still running"),
+                                 _("It's in the tray, ready for your phone. Right-click the icon to quit."))
         else:
             self._quit()
 
@@ -1266,16 +1454,18 @@ class App:
             got = sum(a[2] for a in self.active.values())
             pct = int(100 * got / total) if total else 0
             if len(self.active) == 1:
-                name, size, _, phone = next(iter(self.active.values()))
-                who = f" from {shorten(phone, 16)}" if len(self.phones) > 1 and phone else ""
-                text = f"Receiving {shorten(name, 22)}{who} ({human_size(size)}) · {pct}%"
+                name, size, _got, phone = next(iter(self.active.values()))
+                who = _(" from {phone}", phone=shorten(phone, 16)) if phone else ""
+                text = _("Receiving {name}{who} ({size}) · {pct}%", name=shorten(name, 22), who=who,
+                         size=human_size(size), pct=pct)
             else:
-                text = f"Receiving {len(self.active)} files · {human_size(got)} of {human_size(total)}"
+                text = _("Receiving {n} files · {got} of {total}", n=len(self.active), got=human_size(got),
+                         total=human_size(total))
             self.c.itemconfigure(self.status, text=text, fill=DEEP)
         elif self.count or self.sent_count:
-            parts = [f"{human_size(self.total_bytes)} landed"] if self.count else []
+            parts = [_("{size} landed", size=human_size(self.total_bytes))] if self.count else []
             if self.sent_count:
-                parts.append(f"{self.sent_count:,} sent to phone")
+                parts.append(_("{n} sent to phone", n=f"{self.sent_count:,}"))
             self.c.itemconfigure(self.status, text=" · ".join(parts), fill=MUTED)
         else:
             self.c.itemconfigure(self.status, text="", fill=MUTED)

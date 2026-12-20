@@ -23,16 +23,19 @@ class Tray:
         except Exception:  # noqa: BLE001 - no tray support here (e.g. some Linux desktops)
             return False
         act = lambda name: (lambda *_: self.on_action(name))  # noqa: E731
-        menu = pystray.Menu(
-            pystray.MenuItem("Open ShutterShuttle", act("show"), default=True),
-            pystray.MenuItem("Send files to phone…", act("send_files")),
-            pystray.MenuItem("Send clipboard text to phone", act("send_clipboard")),
-            pystray.MenuItem("Open photos folder", act("open_folder")),
+        from .i18n import _
+        item = lambda text, action, **kw: pystray.MenuItem(lambda _i: _(text), act(action), **kw)  # noqa: E731
+        menu = pystray.Menu(                          # labels are looked up each time, so they follow the language
+            item("Open ShutterShuttle", "show", default=True),
+            item("Send files to phone…", "send_files"),
+            item("Send clipboard text to phone", "send_clipboard"),
+            item("Open photos folder", "open_folder"),
+            item("History", "history"),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Settings", act("settings")),
-            pystray.MenuItem("Check for updates", act("check_updates")),
+            item("Settings", "settings"),
+            item("Check for updates", "check_updates"),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", act("quit")),
+            item("Quit", "quit"),
         )
         try:
             image = Image.open(self.icon_path)

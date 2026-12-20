@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import config, media
+from . import config, i18n, media
 from .phone_page import PHONE_PAGE
 
 CHUNK = 1024 * 1024
@@ -66,6 +66,11 @@ class _HTTPServer(ThreadingHTTPServer):
 
     def process_request_thread(self, request, client_address):
         """Plain HTTP and HTTPS share one port: a TLS handshake always starts with byte 0x16."""
+        try:   # speed: a bigger receive window for uploads, and no Nagle delay on small replies
+            request.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         if self.ssl_context is not None:
             try:
                 request.settimeout(15)
@@ -81,6 +86,7 @@ class _HTTPServer(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     server: _HTTPServer
     server_version = "ShutterShuttle"
+    protocol_version = "HTTP/1.1"   # keep-alive: the phone reuses connections (no new TLS handshake per photo)
     timeout = 120  # drop connections that stall (e.g. the phone went to sleep)
 
     def log_message(self, format, *args):  # keep the console quiet
@@ -92,8 +98,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self.command == "POST" and status >= 400:
+            # We may not have read the request body, so this connection can't be reused.
+            self.close_connection = True
+            self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_json(self, status: int, payload: dict) -> None:
         self._send(status, json.dumps(payload).encode(), "application/json")
@@ -107,14 +118,19 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         qs = parse_qs(url.query)
         if url.path in ("/", "/index.html"):
+            lang = i18n.phone_language(self.headers.get("Accept-Language", ""))
             if not self._authorized(qs):
+                title, line = (("Este enlace ya no sirve", "Vuelve a escanear el código QR de ShutterShuttle en tu PC.")
+                               if lang == "es" else
+                               ("This link has expired", "Scan the QR code in ShutterShuttle on your computer again."))
                 body = (
                     "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
-                    "<body style='font-family:system-ui;padding:32px;text-align:center'>"
-                    "<h2>This link has expired</h2><p>Scan the QR code in ShutterShuttle on your computer again.</p>"
+                    "<meta name=color-scheme content='light dark'>"
+                    f"<body style='font-family:system-ui;padding:32px;text-align:center'><h2>{title}</h2><p>{line}</p>"
                 )
                 return self._send(403, body.encode(), "text/html; charset=utf-8")
-            page = (PHONE_PAGE.replace("{{PC_NAME}}", html.escape(socket.gethostname()))
+            page = (i18n.phone_page(PHONE_PAGE, lang)
+                    .replace("{{PC_NAME}}", html.escape(socket.gethostname()))
                     .replace("{{TLS}}", "1" if self.server.ssl_context else "0"))
             return self._send(200, page.encode(), "text/html; charset=utf-8")
         if url.path == "/show":   # a second copy of the app asking this one to show its window (this PC only)
@@ -129,13 +145,13 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/get/"):
             if not self._authorized(qs):
                 return self._send(403, b"Expired link", "text/plain")
-            return self._serve_outgoing(url.path[5:], download=qs.get("dl") == ["1"])
+            return self._serve_outgoing(url.path[5:], download=qs.get("dl") == ["1"], qs=qs)
         if url.path in _PUBLIC_IMAGES:
             with open(os.path.join(_ASSETS, _PUBLIC_IMAGES[url.path]), "rb") as f:
                 return self._send(200, f.read(), "image/png")
         self._send(404, b"Not found", "text/plain")
 
-    def _serve_outgoing(self, item_id: str, download: bool) -> None:
+    def _serve_outgoing(self, item_id: str, download: bool, qs: dict | None = None) -> None:
         """Stream a file the PC shared. Supports Range requests (Safari needs them for videos)."""
         app = self.server.app
         item = app.outbox.get(item_id)
@@ -187,7 +203,8 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 return  # the phone hung up; it can try again
         if download and remaining == 0 and end == size - 1:
-            app.emit("sent", name=item["name"], size=size)
+            phone = app.phone_name(qs) if qs and qs.get("dev") else ""
+            app.emit("sent", name=item["name"], size=size, path=item["path"], phone=phone)
 
     def do_HEAD(self):
         self.do_GET()
@@ -206,7 +223,7 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path == "/check":
             return self._check(length)
         if url.path == "/saved":
-            return self._saved(length)
+            return self._saved(qs, length)
         if url.path == "/text":
             return self._text(qs, length)
         return self._upload(qs, length)
@@ -225,7 +242,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.app.emit("skipped", count=len(have))
         self._send_json(200, {"have": have})
 
-    def _saved(self, length: int) -> None:
+    def _saved(self, qs: dict, length: int) -> None:
         """The phone saved shared files (to Photos, via the share sheet): let the PC show it."""
         if length > 64 * 1024:
             return self._send_json(413, {"error": "too big"})
@@ -234,10 +251,11 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self._send_json(400, {"error": "bad request"})
         app = self.server.app
+        phone = app.phone_name(qs) if qs.get("dev") else ""
         for item_id in ids:
             item = app.outbox.get(item_id)
             if item:
-                app.emit("sent", name=item["name"], size=item["size"])
+                app.emit("sent", name=item["name"], size=item["size"], path=item.get("path", ""), phone=phone)
         self._send_json(200, {"ok": True})
 
     def _text(self, qs: dict, length: int) -> None:

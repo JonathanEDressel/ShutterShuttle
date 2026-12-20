@@ -1,4 +1,4 @@
-"""Remembers the user's chosen folder between launches."""
+"""Remembers the user's folder and settings between launches."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ def _config_dir() -> str:
 CONFIG_PATH = os.path.join(_config_dir(), "config.json")
 LOG_PATH = os.path.join(_config_dir(), "shuttershuttle.log")
 LEDGER_PATH = os.path.join(_config_dir(), "received.jsonl")   # what arrived, so re-sends are skipped
+HISTORY_PATH = os.path.join(_config_dir(), "history.jsonl")   # everything that came and went, for the History window
 
 
 def default_folder() -> str:
@@ -37,6 +38,8 @@ def load() -> dict:
         "heic_to_jpg": False,        # convert iPhone HEIC photos to JPG as they land
         "folder_per_phone": False,   # a subfolder for each phone
         "close_to_tray": True,       # the X button hides to the tray instead of quitting
+        "theme": "auto",             # auto (follow Windows) / light / dark
+        "language": "auto",          # auto (follow Windows) / en / es
     }
     try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
