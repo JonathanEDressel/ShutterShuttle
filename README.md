@@ -4,7 +4,7 @@
 <p align="center"><b>Phone photos, straight to your PC (and back). No more emailing yourself.</b></p>
 
 <p align="center">
-  <a href="https://github.com/JonathanEDressel/ShutterShuttle/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20.exe-F59E0B?logo=windows&logoColor=white" alt="Download for Windows"></a>
+  <a href="https://github.com/JonathanEDressel/ShutterShuttle/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-F59E0B?logo=github&logoColor=white" alt="Download for Windows, macOS or Linux"></a>
   <a href="https://github.com/sponsors/JonathanEDressel"><img src="https://img.shields.io/badge/Sponsor-JonathanEDressel-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor JonathanEDressel"></a>
   <img src="https://img.shields.io/badge/license-MIT-16A34A" alt="MIT license">
 </p>
@@ -18,20 +18,40 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 - **Full quality.** No email compression or attachment limits, and videos work too.
 - **Built for big batches.** Send thousands of photos or multi-GB videos at once. Uploads stream straight to disk and retry on their own if the Wi-Fi drops.
 - **Skips duplicates instantly.** Before uploading, the phone asks the PC which photos it already has and skips them, so re-selecting your whole camera roll only sends what's new.
-- **PC to phone, too.** Pick files on the PC and they appear in a **From your PC** grid on the phone page, ready to save.
-- **Keeps itself up to date.** When a new version is released, the app asks whether you want it, then updates and restarts in a few seconds.
+- **PC to phone, too.** Pick files, or just drag them onto the window, and they appear in a **From your PC** grid on the phone page, ready to save.
+- **Text and links, both ways.** Send a link or note from the phone and it lands on your PC's clipboard; press **Ctrl+V** in the app to send your PC's clipboard to the phone.
+- **Remembers your phone.** The link stays the same between launches, so add the page to your Home Screen once and never rescan. Several phones can connect, and each one is named.
+- **Tidy folders, if you like.** Optional: sort into `Year\Month` folders by the date each photo was taken, convert iPhone HEIC photos to JPG, and give each phone its own subfolder.
+- **See what landed.** A strip of thumbnails shows recent arrivals; click one to find it in its folder.
+- **Stays out of the way.** Closing the window keeps it running in the tray, with a notification when photos arrive. It can start with Windows, too.
+- **Keeps itself up to date.** It checks for a new version every 15 minutes and asks before updating; the update downloads and restarts in a few seconds. Right-click the window → **Check for updates** to look right away.
 
 ## How to use it
 
-1. Download `ShutterShuttle.exe` from the [latest release](https://github.com/JonathanEDressel/ShutterShuttle/releases/latest) and run it. It needs no install. Because the app isn't code-signed, Windows SmartScreen may warn you the first time: click **More info → Run anyway**.
+1. Download `ShutterShuttle.exe` from the [latest release](https://github.com/JonathanEDressel/ShutterShuttle/releases/latest) and run it. It needs no install. Because the app isn't code-signed, Windows SmartScreen may warn you the first time: click **More info → Run anyway**. (macOS and Linux builds are on the same page; see [Mac and Linux](#mac-and-linux).)
 2. Click **Change** to choose where photos should land. The default is `Pictures\ShutterShuttle`, and your choice is remembered.
 3. Point your iPhone camera at the QR code and tap the link.
 4. Tap **Choose photos & videos**, select some, and tap **Add**. Keep the page open, with the screen on, until everything shows ✓.
 
-**To send files to your phone:** click **Send to phone** on the PC and pick the files. With the page open on the phone, they appear under **From your PC** within a few seconds.
+**To send files to your phone:** click **Send to phone → Photos & files…**, or drag files or folders onto the window. With the page open on the phone, they appear under **From your PC** within a few seconds.
 - **One-tap Save to Photos:** tap **Turn on** on the phone page once (see below). After that, tap a photo → **Save to Photos**, or **Save all**, then choose **Save Image** / **Save Video** in the share sheet. Save all goes in batches of up to 20.
 - **Without turning it on:** tap a photo, then tap and hold it and choose **Save to Photos**. **⬇ Download** and **Save all** save to the Files app instead.
 - **To stop sharing:** click the pink count badge on **Send to phone**. Nothing is deleted.
+
+**Text and links:** on the phone, open **Send text or a link to your PC**; it's copied to the PC's clipboard (links can be opened from the feed). To go the other way, copy something on the PC and press **Ctrl+V** in the app (or **Send to phone → Clipboard text**); the phone shows it with **Copy** and **Open** buttons.
+
+**Right-click anywhere in the window** for everything in one place: send files or clipboard text, open or change the photos folder, copy the phone link, settings, **check for updates**, support, hide to tray and quit. The tray icon has the same shortcuts.
+
+**Settings (⚙):**
+
+| Setting | What it does |
+| --- | --- |
+| Sort into date folders | Photos land in `2026\12`-style folders by the date they were taken (read from the photo or video itself) |
+| Convert HEIC to JPG | iPhone photos open in any Windows app. The date, location and colour profile are kept |
+| A folder for each phone | Each phone gets its own subfolder, named after the phone |
+| Start with Windows | Starts quietly in the tray when you sign in |
+| Keep running in the tray | Closing the window keeps ShutterShuttle ready; quit from the tray icon or the right-click menu |
+| Phone link → New link | Disconnects every phone (they'll need to scan the new code) |
 
 ### The secure page (one-time setup)
 
@@ -51,9 +71,9 @@ iPhones can't send files to Windows or Linux PCs over Bluetooth. iOS has no Blue
 ## Security
 
 - The app only listens on your local network.
-- Every launch creates a new random key that's built into the QR code. Requests without that key are rejected, so another device on the network can't send you files, or see what you're sharing, unless it has scanned your current code.
-- **Send to phone** only shares the exact files you pick, and only until you clear them or close the app.
-- The only internet request the app makes is a check, on launch, of this repo's latest release on GitHub. Nothing about you or your photos is sent.
+- A random key is built into the QR code and kept between launches, so your phone's bookmark keeps working. Requests without that key are rejected, so another device on the network can't send you files, or see what you're sharing, unless it has scanned your code. **Settings → New link** makes a fresh key and disconnects every phone.
+- **Send to phone** only shares the exact files and text you choose, and only until you clear them or quit the app.
+- The only internet request the app makes is a check of this repo's latest release on GitHub, at launch and then every 15 minutes. Nothing about you or your photos is sent.
 - Filenames are cleaned up so an upload can't write outside the folder you chose.
 - The page works over plain HTTP or HTTPS on the same port. HTTPS uses a certificate made on your PC and kept in `%APPDATA%\ShutterShuttle\tls`. It names only this PC's addresses, can't be used to sign other certificates, and is replaced automatically if your PC's address changes or it nears expiry. Nothing is installed on the phone.
 - Plain HTTP traffic isn't encrypted. That's fine at home, but on untrusted public Wi-Fi use the secure page or don't use it at all.
@@ -66,7 +86,15 @@ python -m venv .venv
 .venv\Scripts\python -m shuttershuttle
 ```
 
-It needs Python 3.10 or newer. Tkinter is included with Python on Windows and macOS. It also runs on macOS and Linux, but the packaged build script is for Windows only.
+It needs Python 3.10 or newer. Tkinter is included with Python on Windows and macOS.
+
+## Mac and Linux
+
+Each release also has `ShutterShuttle-macOS.zip` and `ShutterShuttle-Linux.tar.gz`, built automatically by GitHub Actions (`.github/workflows/build.yml`). They aren't signed, so:
+- **macOS:** unzip, then right-click **ShutterShuttle.app → Open** the first time.
+- **Linux:** extract, then run `./ShutterShuttle`.
+
+Everything works the same except the Windows-only extras: drag-and-drop onto the window, start with Windows, and self-updating (the update prompt opens the download page instead). macOS has no tray icon, so closing the window quits.
 
 ## Build the .exe
 
@@ -74,7 +102,7 @@ It needs Python 3.10 or newer. Tkinter is included with Python on Windows and ma
 .\build_exe.ps1      # → dist\ShutterShuttle.exe
 ```
 
-To redraw the logo after changing its design: `pip install pillow` and then `python tools/make_logo.py`.
+To redraw the logo after changing its design: `python tools/make_logo.py`.
 
 ## How it works
 
@@ -82,11 +110,16 @@ To redraw the logo after changing its design: `pip install pillow` and then `pyt
 | --- | --- |
 | `shuttershuttle/server.py` | Small built-in HTTP server. Streams each upload to disk, checks for duplicates by SHA-256, avoids overwriting files that share a name, and serves the files you share with the phone (with Range support for videos) |
 | `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, 3 uploads at a time with automatic retry, a short list of recent files so huge batches stay fast, the **From your PC** grid, and confetti |
-| `shuttershuttle/gui.py` | The animated Tkinter window. The QR code and every animation are drawn on one canvas |
+| `shuttershuttle/gui.py` | The animated Tkinter window. The QR code, gallery and every animation are drawn on one canvas |
+| `shuttershuttle/update_dialog.py` | The animated "a fresh version is here" dialog with its progress bar and confetti |
+| `shuttershuttle/settings_panel.py` | The settings window with its animated switches |
+| `shuttershuttle/media.py` | Reads when a photo or video was taken, converts HEIC to JPG and makes gallery thumbnails |
+| `shuttershuttle/tray.py` | The tray icon and its notifications |
+| `shuttershuttle/winextras.py` | Windows-only bits: drag-and-drop, start with Windows, noticing a locked screen |
 | `shuttershuttle/tls.py` | Makes and renews the PC's own HTTPS certificate, so iPhone Safari can offer Save to Photos |
 | `shuttershuttle/updater.py` | Asks GitHub for the latest release and, if you agree, downloads the new `.exe`, swaps it in and restarts |
 | `shuttershuttle/support.py` | Donation links shown in the app's Support panel |
-| `shuttershuttle/config.py` | Remembers your chosen folder (`%APPDATA%\ShutterShuttle\config.json`). Errors and crashes are logged next to it in `shuttershuttle.log` |
+| `shuttershuttle/config.py` | Remembers your folder, settings and phone link (`%APPDATA%\ShutterShuttle\config.json`). `received.jsonl` next to it remembers what arrived, so re-sends are skipped even after sorting or converting. Errors and crashes are logged in `shuttershuttle.log` |
 
 ## Support ShutterShuttle
 

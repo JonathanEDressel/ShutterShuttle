@@ -21,6 +21,7 @@ def _config_dir() -> str:
 
 CONFIG_PATH = os.path.join(_config_dir(), "config.json")
 LOG_PATH = os.path.join(_config_dir(), "shuttershuttle.log")
+LEDGER_PATH = os.path.join(_config_dir(), "received.jsonl")   # what arrived, so re-sends are skipped
 
 
 def default_folder() -> str:
@@ -28,7 +29,15 @@ def default_folder() -> str:
 
 
 def load() -> dict:
-    cfg = {"folder": default_folder(), "port": 8765}
+    cfg = {
+        "folder": default_folder(),
+        "port": 8765,
+        "token": "",                 # remembered phone link (made on first run; "New link" replaces it)
+        "sort_by_date": False,       # put arrivals in YEAR/MONTH folders
+        "heic_to_jpg": False,        # convert iPhone HEIC photos to JPG as they land
+        "folder_per_phone": False,   # a subfolder for each phone
+        "close_to_tray": True,       # the X button hides to the tray instead of quitting
+    }
     try:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             cfg.update(json.load(f))

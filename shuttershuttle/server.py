@@ -19,11 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, quote, urlparse
 
+from . import config, media
 from .phone_page import PHONE_PAGE
 
 CHUNK = 1024 * 1024
 FREE_SPACE_MARGIN = 200 * 1024 * 1024   # keep some room on the disk
 MAX_CHECK_BODY = 4 * 1024 * 1024
+MAX_TEXT = 100_000
 _ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 _PUBLIC_IMAGES = {"/logo.png": "logo-256.png", "/apple-touch-icon.png": "apple-touch-icon.png"}
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -115,6 +117,11 @@ class _Handler(BaseHTTPRequestHandler):
             page = (PHONE_PAGE.replace("{{PC_NAME}}", html.escape(socket.gethostname()))
                     .replace("{{TLS}}", "1" if self.server.ssl_context else "0"))
             return self._send(200, page.encode(), "text/html; charset=utf-8")
+        if url.path == "/show":   # a second copy of the app asking this one to show its window (this PC only)
+            if self.client_address[0] != "127.0.0.1" or not self._authorized(qs):
+                return self._send(403, b"No", "text/plain")
+            self.server.app.emit("ui", action="show")
+            return self._send(200, b"ok", "text/plain")
         if url.path == "/outbox":
             if not self._authorized(qs):
                 return self._send_json(403, {"error": "Expired link. Scan the QR code again."})
@@ -132,7 +139,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Stream a file the PC shared. Supports Range requests (Safari needs them for videos)."""
         app = self.server.app
         item = app.outbox.get(item_id)
-        if not item:
+        if not item or item["kind"] != "file":
             return self._send(404, b"Not shared any more", "text/plain")
         try:
             f = open(item["path"], "rb")
@@ -188,7 +195,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         qs = parse_qs(url.query)
-        if url.path not in ("/upload", "/check", "/saved"):
+        if url.path not in ("/upload", "/check", "/saved", "/text"):
             return self._send(404, b"Not found", "text/plain")
         if not self._authorized(qs):
             return self._send_json(403, {"error": "Expired link. Scan the QR code again."})
@@ -200,6 +207,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._check(length)
         if url.path == "/saved":
             return self._saved(length)
+        if url.path == "/text":
+            return self._text(qs, length)
         return self._upload(qs, length)
 
     def _check(self, length: int) -> None:
@@ -231,9 +240,22 @@ class _Handler(BaseHTTPRequestHandler):
                 app.emit("sent", name=item["name"], size=item["size"])
         self._send_json(200, {"ok": True})
 
+    def _text(self, qs: dict, length: int) -> None:
+        """Text or a link typed/pasted on the phone."""
+        if length > MAX_TEXT * 4:
+            return self._send_json(413, {"error": "That's a lot of text. Try a shorter piece."})
+        try:
+            text = str(json.loads(self.rfile.read(length))["text"])[:MAX_TEXT]
+        except (ValueError, KeyError, TypeError):
+            return self._send_json(400, {"error": "bad request"})
+        if text.strip():
+            self.server.app.emit("text", text=text, phone=self.server.app.phone_name(qs))
+        self._send_json(200, {"ok": True})
+
     def _upload(self, qs: dict, remaining: int) -> None:
         app = self.server.app
         name = safe_filename(qs.get("name", [""])[0])
+        phone = app.phone_name(qs)
         try:
             mtime = int(qs.get("mtime", ["0"])[0]) / 1000
         except ValueError:
@@ -255,7 +277,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send_json(507, {"error": msg})
 
         tmp = os.path.join(folder, f".{secrets.token_hex(6)}.shuttle-part")
-        app.emit("receiving", id=upload_id, name=name, size=total)
+        app.emit("receiving", id=upload_id, name=name, size=total, phone=phone)
         digest = hashlib.sha256()
         received = 0
         last_report = time.monotonic()
@@ -275,7 +297,7 @@ class _Handler(BaseHTTPRequestHandler):
                         app.emit("progress", id=upload_id, received=received)
             if remaining:
                 raise ConnectionError("upload was interrupted")
-            path, duplicate = app.commit(tmp, name, received, digest.hexdigest(), mtime)
+            path, duplicate = app.commit(tmp, name, received, digest.hexdigest(), mtime, phone)
         except Exception as exc:  # noqa: BLE001 - report anything back to the phone and the GUI
             try:
                 os.remove(tmp)
@@ -289,18 +311,25 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         kind = "duplicate" if duplicate else "saved"
-        app.emit(kind, id=upload_id, name=os.path.basename(path), path=path, size=received)
+        app.emit(kind, id=upload_id, name=os.path.basename(path), path=path, size=received, phone=phone)
         self._send_json(200, {"status": kind, "name": os.path.basename(path)})
 
 
 class ShuttleServer:
-    """Owns the HTTP server, the destination folder and the per-session access key."""
+    """Owns the HTTP server, the destination folder, the access key and where arrivals are filed."""
 
-    def __init__(self, folder: str, on_event: Callable[[dict], None]):
+    def __init__(self, folder: str, on_event: Callable[[dict], None], token: str = "",
+                 settings: dict | None = None, ledger_path: str | None = None):
         self.folder = folder
         self.on_event = on_event
-        self.token = secrets.token_urlsafe(9)  # new key every launch; old QR codes stop working
+        self.token = token or self.new_token()
+        self.settings = settings if settings is not None else {}   # read live: sort_by_date, heic_to_jpg, ...
+        self.phones: dict[str, str] = {}                            # phone id -> name
         self._lock = threading.Lock()
+        self._ledger_path = ledger_path if ledger_path is not None else config.LEDGER_PATH
+        self._by_name: dict[tuple, str] = {}   # (folder, original name, size) -> saved path
+        self._by_hash: dict[tuple, str] = {}   # (folder, sha256) -> saved path
+        self._load_ledger()
         self._hashes: dict[tuple, str] = {}
         self.ids = itertools.count(1)
         self.outbox: dict[str, dict] = {}   # files the PC is sharing with the phone, by random id
@@ -341,24 +370,53 @@ class ShuttleServer:
         except Exception:  # noqa: BLE001 - never let a GUI hiccup break an upload
             pass
 
+    # ---- access key and phones -------------------------------------------------------------
+    @staticmethod
+    def new_token() -> str:
+        return secrets.token_urlsafe(12)
+
+    def phone_name(self, qs: dict) -> str:
+        """Each phone page sends a random id and a name; remember them so arrivals can say who sent them."""
+        pid = qs.get("dev", [""])[0][:40]
+        name = " ".join(qs.get("devname", [""])[0].split())[:40] or "Phone"
+        if pid:
+            with self._lock:
+                is_new = pid not in self.phones
+                changed = self.phones.get(pid) != name
+                self.phones[pid] = name
+            if is_new or changed:
+                self.emit("phone", id=pid, name=name, new=is_new)
+        return name
+
     # ---- PC -> phone ----------------------------------------------------------------------
     def share(self, paths) -> int:
         """Offer files to the phone. Returns how many were newly added."""
         added = 0
         with self._lock:
-            already = {item["path"] for item in self.outbox.values()}
+            already = {item.get("path") for item in self.outbox.values()}
             for path in paths:
                 path = os.path.abspath(path)
                 if path in already or not os.path.isfile(path):
                     continue
                 name = os.path.basename(path)
                 self.outbox[secrets.token_urlsafe(8)] = {
-                    "path": path, "name": name, "size": os.path.getsize(path), "added": time.time(),
+                    "kind": "file", "path": path, "name": name, "size": os.path.getsize(path), "added": time.time(),
                     "type": mimetypes.guess_type(name)[0] or "application/octet-stream",
                 }
                 already.add(path)
                 added += 1
         return added
+
+    def share_text(self, text: str) -> bool:
+        text = text.strip()[:MAX_TEXT]
+        if not text:
+            return False
+        with self._lock:
+            if any(it.get("text") == text for it in self.outbox.values()):
+                return False
+            self.outbox[secrets.token_urlsafe(8)] = {"kind": "text", "text": text, "name": "", "size": len(text),
+                                                     "type": "text/plain", "added": time.time()}
+        return True
 
     def clear_outbox(self) -> None:
         with self._lock:
@@ -367,7 +425,8 @@ class ShuttleServer:
     def outbox_list(self) -> list[dict]:
         with self._lock:
             items = list(self.outbox.items())
-        return [{"id": i, "name": it["name"], "size": it["size"], "type": it["type"]} for i, it in items]
+        return [{"id": i, "kind": it["kind"], "name": it["name"], "size": it["size"], "type": it["type"],
+                 **({"text": it["text"]} if it["kind"] == "text" else {})} for i, it in items]
 
     def _variants(self, folder: str, name: str):
         """Existing files that could be this photo: name, name (1), name (2), ..."""
@@ -380,12 +439,53 @@ class ShuttleServer:
             yield path
             n += 1
 
+    # ---- what has arrived before (so re-sends are skipped even after renaming, sorting or converting) ----
+    def _root(self) -> str:
+        return os.path.normcase(os.path.abspath(self.folder))
+
+    def _load_ledger(self) -> None:
+        try:
+            with open(self._ledger_path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                        self._by_name[(e["root"], e["name"].lower(), e["size"])] = e["path"]
+                        self._by_hash[(e["root"], e["sha"])] = e["path"]
+                    except (ValueError, KeyError):
+                        continue
+        except OSError:
+            pass
+
+    def _remember(self, name: str, size: int, sha: str, path: str) -> None:
+        root = self._root()
+        with self._lock:
+            self._by_name[(root, name.lower(), size)] = path
+            self._by_hash[(root, sha)] = path
+            try:
+                os.makedirs(os.path.dirname(self._ledger_path), exist_ok=True)
+                with open(self._ledger_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"root": root, "name": name, "size": size, "sha": sha, "path": path}) + "\n")
+            except OSError:
+                pass
+
     def already_have(self, name: str, size: int) -> bool:
-        """Quick pre-upload check: a file with this name (or a numbered copy) and exactly this size exists."""
+        """Quick pre-upload check by name and size: in our records, or sitting in the folder itself."""
+        known = self._by_name.get((self._root(), name.lower(), size))
+        if known and os.path.exists(known):
+            return True
         try:
             return any(os.path.getsize(p) == size for p in self._variants(self.folder, name))
         except OSError:
             return False
+
+    def target_folder(self, tmp: str, name: str, mtime: float, phone: str) -> str:
+        folder = self.folder
+        if self.settings.get("folder_per_phone") and phone:
+            folder = os.path.join(folder, safe_filename(phone))
+        if self.settings.get("sort_by_date"):
+            when = media.taken_date(tmp, mtime, name=name)
+            folder = os.path.join(folder, f"{when:%Y}", f"{when:%m}")
+        return folder
 
     def _hash(self, path: str) -> str:
         st = os.stat(path)
@@ -399,30 +499,51 @@ class ShuttleServer:
             self._hashes[key] = digest
         return digest
 
-    def commit(self, tmp: str, name: str, size: int, digest: str, mtime: float) -> tuple[str, bool]:
-        """Move a finished upload into place. Returns (path, was_duplicate)."""
-        folder = os.path.dirname(tmp)
+    def commit(self, tmp: str, name: str, size: int, digest: str, mtime: float,
+               phone: str = "") -> tuple[str, bool]:
+        """File a finished upload. Returns (path, was_duplicate)."""
+        known = self._by_hash.get((self._root(), digest))
+        if known and os.path.exists(known):
+            os.remove(tmp)
+            return known, True
+        folder = self.target_folder(tmp, name, mtime, phone)
+        os.makedirs(folder, exist_ok=True)
         # Same name, same bytes? Then we already have this photo: don't make a copy.
         # Hashing happens outside the lock so a big video doesn't hold up other uploads.
         for existing in self._variants(folder, name):
             try:
                 if os.path.getsize(existing) == size and self._hash(existing) == digest:
                     os.remove(tmp)
+                    self._remember(name, size, digest, existing)
                     return existing, True
             except OSError:
                 continue
         stem, ext = os.path.splitext(name)
+        source = tmp
+        if self.settings.get("heic_to_jpg") and ext.lower() in media.HEIC_EXTS and media.HAVE_PIL:
+            converted = tmp + ".jpg"
+            try:
+                media.heic_to_jpg(tmp, converted)
+                os.remove(tmp)
+                source, ext = converted, ".jpg"
+            except Exception:  # noqa: BLE001 - keep the original HEIC if it can't be converted
+                try:
+                    os.remove(converted)
+                except OSError:
+                    pass
+        final_name = stem + ext
         with self._lock:
             n = 0
             while True:
-                candidate = os.path.join(folder, name if n == 0 else f"{stem} ({n}){ext}")
+                candidate = os.path.join(folder, final_name if n == 0 else f"{stem} ({n}){ext}")
                 if not os.path.exists(candidate):
                     break
                 n += 1
-            os.replace(tmp, candidate)
+            os.replace(source, candidate)
         if 0 < mtime < time.time() + 86400:
             try:
                 os.utime(candidate, (mtime, mtime))
             except OSError:
                 pass
+        self._remember(name, size, digest, candidate)
         return candidate, False

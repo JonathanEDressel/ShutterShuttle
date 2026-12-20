@@ -14,6 +14,8 @@ PHONE_PAGE = r"""<!doctype html>
 <title>ShutterShuttle</title>
 <link rel="icon" href="/logo.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ShutterShuttle">
 <style>
   :root { --bg:#FFF8EE; --card:#fff; --ink:#1F2937; --muted:#7C8190; --accent:#F59E0B; --accent-dark:#D97706;
           --deep:#EA580C; --ok:#16A34A; --bad:#DC2626; --track:#F6E7CF; --pink:#EC4899; }
@@ -171,6 +173,32 @@ PHONE_PAGE = r"""<!doctype html>
   .mode[hidden] { display:none; }
   .mode a { color:var(--accent-dark); font-weight:700; text-decoration:none; }
 
+  .sub .me { color:var(--accent-dark); font-weight:700; border-bottom:1.5px dashed #FBBF24; cursor:pointer; }
+  .pin { position:relative; display:flex; gap:12px; align-items:center; margin-top:18px; padding:12px 40px 12px 14px; border-radius:16px;
+         background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.06); font-size:13.5px; color:var(--muted); line-height:1.4; animation:dropin .5s ease; }
+  .pin[hidden] { display:none; }
+  .pin .pinico { font-size:26px; animation:wiggle 5s ease-in-out infinite; }
+  .pin b { color:var(--ink); }
+  .pin .x { position:absolute; right:6px; top:6px; border:0; background:none; font-size:18px; color:var(--muted); padding:6px; }
+  .textbox { margin-top:14px; background:var(--card); border-radius:18px; box-shadow:0 1px 3px rgba(0,0,0,.06); overflow:hidden; }
+  .textbox summary { list-style:none; padding:14px 16px; font-weight:800; font-size:15.5px; cursor:pointer; display:flex; align-items:center; gap:10px; }
+  .textbox summary::-webkit-details-marker { display:none; }
+  .textbox summary::after { content:"＋"; margin-left:auto; color:var(--accent-dark); transition:transform .25s; }
+  .textbox[open] summary::after { transform:rotate(45deg); }
+  .textbox .body { padding:0 14px 14px; animation:slidein .25s ease; }
+  .textbox textarea { width:100%; min-height:84px; border:2px solid var(--track); border-radius:14px; padding:10px 12px; font:inherit; font-size:16px;
+                      resize:vertical; outline:none; background:#FFFDF9; }
+  .textbox textarea:focus { border-color:var(--accent); }
+  .textbox button { margin-top:8px; width:100%; border:0; border-radius:14px; padding:12px; font-size:16px; font-weight:800; color:#fff;
+                    background:linear-gradient(180deg,#60A5FA,#3B82F6); box-shadow:0 4px 0 #1D4ED8; }
+  .textbox button:active { transform:translateY(3px); box-shadow:0 1px 0 #1D4ED8; }
+  .texts { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
+  .note { background:#EFF6FF; border-radius:14px; padding:12px; animation:popin .4s ease both; }
+  .note .t { font-size:15px; white-space:pre-wrap; word-break:break-word; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; }
+  .note .acts { display:flex; gap:8px; margin-top:10px; }
+  .note button, .note a { border:0; border-radius:10px; padding:8px 14px; font-weight:800; font-size:14px; background:#fff; color:#1D4ED8;
+                          text-decoration:none; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
   #confetti { position:fixed; inset:0; pointer-events:none; width:100%; height:100%; }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation:none !important; transition:none !important; } }
@@ -181,7 +209,7 @@ PHONE_PAGE = r"""<!doctype html>
     <img src="/logo.png" alt="" class="logo">
     <div>
       <h1>ShutterShuttle</h1>
-      <p class="sub">Connected to <b>{{PC_NAME}}</b></p>
+      <p class="sub">Connected to <b>{{PC_NAME}}</b> as <span class="me" id="me"></span></p>
     </div>
   </header>
 
@@ -190,6 +218,7 @@ PHONE_PAGE = r"""<!doctype html>
       <div><div class="intitle">📥 From your PC</div><div class="insub" id="inSub"></div></div>
       <button class="saveall" id="saveAll">Save all</button>
     </div>
+    <div class="texts" id="texts"></div>
     <div class="grid" id="grid"></div>
     <p class="intip" id="inTip">Tap a photo, then <b>tap and hold</b> it to <b>Save to Photos</b>.<br>Downloads go to the Files app.</p>
     <div class="cta" id="secureCta" hidden>
@@ -201,6 +230,20 @@ PHONE_PAGE = r"""<!doctype html>
   <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
     <input id="files" type="file" multiple accept="image/*,video/*">
   </label>
+
+  <details class="textbox" id="textbox">
+    <summary>💬 Send text or a link to your PC</summary>
+    <div class="body">
+      <textarea id="textIn" placeholder="Paste a link, an address, a note…"></textarea>
+      <button id="textSend">Send to PC</button>
+    </div>
+  </details>
+
+  <div class="pin" id="pin" hidden>
+    <span class="pinico">📌</span>
+    <span>Add this page to your <b>Home Screen</b> so it's one tap away next time: tap <b>Share</b> → <b>Add to Home Screen</b>.</span>
+    <button class="x" id="pinX" aria-label="Dismiss">✕</button>
+  </div>
 
   <div class="hello">
     <div><b>⚡</b>Full quality, no email</div>
@@ -259,7 +302,22 @@ const CAN_SHARE = SECURE && !!navigator.canShare && (() => {
 })();
 const store = (area, k, v) => { try { return v === undefined ? area.getItem(k) : v === null ? area.removeItem(k) : area.setItem(k, v); } catch { return null; } };
 const pageUrl = (scheme, basic) => { const u = new URL(location.href); u.protocol = scheme; u.searchParams.delete("basic"); if (basic) u.searchParams.set("basic", "1"); return u.href; };
-function goSecure() { store(localStorage, "ssSecure", "1"); store(sessionStorage, "ssTried", "1"); location.href = pageUrl("https:"); }
+// ---- who is this phone? A random id plus a name the PC shows next to everything it sends ----
+const guessName = () => /iPad/.test(navigator.userAgent) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone"
+  : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
+if (params.get("dev") && !store(localStorage, "ssDev")) {        // arrived from the basic page: keep the same identity
+  store(localStorage, "ssDev", params.get("dev")); store(localStorage, "ssName", params.get("devname") || guessName());
+}
+if (params.has("dev")) { const u = new URL(location.href); u.searchParams.delete("dev"); u.searchParams.delete("devname"); history.replaceState(null, "", u.href); }
+let devId = store(localStorage, "ssDev");
+if (!devId) { devId = Math.random().toString(36).slice(2, 12); store(localStorage, "ssDev", devId); }
+let devName = store(localStorage, "ssName") || guessName();
+const devParams = () => ({ dev: devId, devname: devName });
+function goSecure() {
+  store(localStorage, "ssSecure", "1"); store(sessionStorage, "ssTried", "1");
+  const u = new URL(pageUrl("https:")); u.searchParams.set("dev", devId); u.searchParams.set("devname", devName);
+  location.href = u.href;
+}
 if (TLS && location.protocol === "http:") {
   if (params.get("basic") === "1") store(localStorage, "ssSecure", null);
   // Chose secure before on this phone? Go straight there (once per visit, so "Go Back" can't loop).
@@ -430,7 +488,7 @@ function send(job) {
   return new Promise(resolve => {
     let counted = 0;
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/upload?" + new URLSearchParams({ k: key, name: file.name, mtime: String(file.lastModified || 0) }));
+    xhr.open("POST", "/upload?" + new URLSearchParams({ k: key, name: file.name, mtime: String(file.lastModified || 0), ...devParams() }));
     xhr.upload.onprogress = e => {
       if (!e.lengthComputable) return;
       stats.sent += e.loaded - counted; stats.up += e.loaded - counted; counted = e.loaded;
@@ -474,7 +532,7 @@ function send(job) {
 // ---- From your PC: files the desktop app shares show up here ------------------------------
 const inbox = $("inbox"), grid = $("grid"), inSub = $("inSub"), viewer = $("viewer"), vMedia = $("vMedia");
 const PAGE = 60;                         // tiles drawn at a time; "Show more" adds the next batch
-let outItems = [], tiles = new Map(), saved = new Set(), showing = PAGE, polling = true, viewing = null;
+let outItems = [], outTexts = [], notes = new Map(), tiles = new Map(), saved = new Set(), showing = PAGE, polling = true, viewing = null;
 const fileUrl = (it, dl) => `/get/${encodeURIComponent(it.id)}?k=${encodeURIComponent(key)}` + (dl ? "&dl=1" : "");
 const kindOf = it => it.type.startsWith("image/") ? "image" : it.type.startsWith("video/") ? "video" : "file";
 
@@ -490,14 +548,19 @@ async function pollOutbox() {
   setTimeout(pollOutbox, 3000);
 }
 
-function showOutbox(items) {
-  const before = outItems.length;
-  outItems = items;
-  inbox.hidden = !items.length;
-  if (!items.length) { tiles.forEach(t => t.remove()); tiles.clear(); return; }
-  const bytes = items.reduce((n, it) => n + it.size, 0);
-  inSub.textContent = `${num(items.length)} file${items.length === 1 ? "" : "s"} · ${fmt(bytes)}`;
-  if (items.length > before && before) bump(inSub);
+function showOutbox(all) {
+  const before = outItems.length + outTexts.length;
+  const items = all.filter(it => it.kind !== "text");
+  outItems = items; outTexts = all.filter(it => it.kind === "text");
+  showTexts(outTexts);
+  inbox.hidden = !all.length;
+  $("saveAll").hidden = !items.length;
+  const bytes = items.reduce((n, it) => n + it.size, 0), bits = [];
+  if (items.length) bits.push(`${num(items.length)} file${items.length === 1 ? "" : "s"} · ${fmt(bytes)}`);
+  if (outTexts.length) bits.push(`${outTexts.length} note${outTexts.length === 1 ? "" : "s"}`);
+  inSub.textContent = bits.join(" · ");
+  if (all.length > before && before) bump(inSub);
+  if (!items.length) { tiles.forEach(t => t.remove()); tiles.clear(); grid.querySelector(".more")?.remove(); return; }
   const ids = new Set(items.map(it => it.id));
   for (const [id, t] of tiles) if (!ids.has(id)) { t.remove(); tiles.delete(id); }
   items.slice(0, showing).forEach((it, i) => { if (!tiles.has(it.id)) addTile(it, i); });
@@ -507,6 +570,37 @@ function showOutbox(items) {
     more.textContent = `Show ${num(Math.min(PAGE, items.length - showing))} more`;
     grid.append(more);
   } else if (more) more.remove();
+}
+
+// Text and links the PC sent
+const isLink = t => /^https?:\/\/\S+$/i.test(t.trim());
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea");          // works on the plain page too
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  document.execCommand("copy"); ta.remove();
+  return Promise.resolve();
+}
+function showTexts(list) {
+  const ids = new Set(list.map(it => it.id));
+  for (const [id, el] of notes) if (!ids.has(id)) { el.remove(); notes.delete(id); }
+  for (const it of list) {
+    if (notes.has(it.id)) continue;
+    const el = document.createElement("div");
+    el.className = "note";
+    el.innerHTML = '<div class="t"></div><div class="acts"><button>📋 Copy</button></div>';
+    el.querySelector(".t").textContent = it.text;
+    const btn = el.querySelector("button");
+    btn.onclick = () => copyText(it.text).then(() => { btn.textContent = "Copied ✓"; bump(btn); setTimeout(() => { btn.textContent = "📋 Copy"; }, 1500); });
+    if (isLink(it.text)) {
+      const a = document.createElement("a");
+      a.textContent = "🔗 Open"; a.href = it.text.trim(); a.target = "_blank"; a.rel = "noopener";
+      el.querySelector(".acts").append(a);
+    }
+    notes.set(it.id, el);
+    $("texts").prepend(el);
+  }
 }
 
 function addTile(it, i) {
@@ -664,6 +758,32 @@ if (TLS && location.protocol === "http:") {
   $("toBasic").href = pageUrl("http:", true);
 }
 pollOutbox();
+
+// ---- send text or a link to the PC ----
+$("textSend").onclick = async () => {
+  const box = $("textIn"), btn = $("textSend"), text = box.value;
+  if (!text.trim()) { box.focus(); return; }
+  btn.disabled = true; btn.textContent = "Sending…";
+  try {
+    const r = await fetch("/text?" + new URLSearchParams({ k: key, ...devParams() }), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "failed");
+    box.value = ""; btn.textContent = "Sent ✓ It's on your PC's clipboard"; bump(btn);
+  } catch (e) { btn.textContent = "Didn't send: " + e.message; }
+  setTimeout(() => { btn.disabled = false; btn.textContent = "Send to PC"; }, 2200);
+};
+
+// ---- this phone's name (shown on the PC) ----
+const meEl = $("me");
+meEl.textContent = devName + " ✏️";
+meEl.onclick = () => {
+  const name = (prompt("Name this phone (your PC shows it next to what you send):", devName) || "").trim().slice(0, 40);
+  if (name) { devName = name; store(localStorage, "ssName", name); meEl.textContent = name + " ✏️"; bump(meEl); }
+};
+
+// ---- "Add to Home Screen" tip (the link stays the same between launches now) ----
+if (!navigator.standalone && !store(localStorage, "ssPinned")) $("pin").hidden = false;
+$("pinX").onclick = () => { $("pin").hidden = true; store(localStorage, "ssPinned", "1"); };
 
 // A little celebration when a batch finishes.
 function confetti() {
