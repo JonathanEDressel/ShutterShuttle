@@ -20,6 +20,7 @@ def _config_dir() -> str:
 
 
 CONFIG_PATH = os.path.join(_config_dir(), "config.json")
+LOG_PATH = os.path.join(_config_dir(), "shuttershuttle.log")
 
 
 def default_folder() -> str:

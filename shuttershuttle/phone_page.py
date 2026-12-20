@@ -1,7 +1,7 @@
 """The web page the phone opens after scanning the QR code. Kept inline so packaging stays simple.
 
 Built for big batches: files the PC already has are skipped before uploading, only a short list of rows is
-kept on screen, dropped uploads retry on their own and the screen is kept awake while sending.
+kept on screen and dropped uploads retry on their own. Files the PC shares show up in a "From your PC" grid.
 """
 
 PHONE_PAGE = r"""<!doctype html>
@@ -104,6 +104,41 @@ PHONE_PAGE = r"""<!doctype html>
   li.ok .bar > i { background:var(--ok); } li.ok .state { color:var(--ok); }
   li.bad .bar > i { background:var(--bad); } li.bad .state { color:var(--bad); }
 
+  /* From your PC */
+  .inbox { margin-top:22px; background:var(--card); border-radius:22px; padding:16px; box-shadow:0 2px 10px rgba(0,0,0,.06);
+           border:2px solid #FBD38D; animation:dropin .5s cubic-bezier(.2,1.4,.4,1); }
+  .inbox[hidden] { display:none; }
+  @keyframes dropin { from { opacity:0; transform:translateY(-16px) scale(.96); } }
+  .inhead { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .intitle { font-weight:800; font-size:17px; }
+  .insub { color:var(--muted); font-size:13px; margin-top:2px; }
+  .saveall { flex:none; border:0; border-radius:14px; padding:10px 14px; font-size:15px; font-weight:800; color:#1c1917;
+             background:linear-gradient(180deg,#FBBF24,var(--accent)); box-shadow:0 4px 0 var(--accent-dark); }
+  .saveall:active { transform:translateY(3px); box-shadow:0 1px 0 var(--accent-dark); }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; }
+  .tile { position:relative; aspect-ratio:1; border-radius:14px; overflow:hidden; background:#FEF3C7; animation:popin .4s ease both; }
+  @keyframes popin { from { opacity:0; transform:scale(.6) rotate(-6deg); } }
+  .tile img, .tile video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+  .tile .glyph { position:absolute; inset:0; display:grid; place-items:center; font-size:30px; }
+  .tile .tag { position:absolute; left:6px; bottom:6px; background:rgba(0,0,0,.55); color:#fff; border-radius:8px; padding:2px 6px; font-size:11px; font-weight:700; }
+  .tile .got { position:absolute; right:6px; top:6px; width:24px; height:24px; border-radius:50%; background:var(--ok); color:#fff;
+               display:none; place-items:center; font-size:14px; font-weight:900; box-shadow:0 2px 6px rgba(0,0,0,.25); }
+  .tile.saved .got { display:grid; animation:pop .3s ease; }
+  .more { grid-column:1/-1; border:0; background:#FEF3C7; color:var(--accent-dark); border-radius:12px; padding:10px; font-weight:800; font-size:14px; }
+  .intip { color:var(--muted); font-size:12.5px; margin:12px 0 0; text-align:center; line-height:1.45; }
+  .viewer { position:fixed; inset:0; z-index:5; background:rgba(17,12,6,.92); display:flex; flex-direction:column; align-items:center;
+            justify-content:center; gap:16px; padding:20px 16px calc(20px + env(safe-area-inset-bottom)); animation:fade .2s ease; }
+  .viewer[hidden] { display:none; }
+  @keyframes fade { from { opacity:0; } }
+  .viewer .media { max-width:100%; max-height:68vh; border-radius:12px; animation:zoomin .3s cubic-bezier(.2,1.3,.4,1); }
+  @keyframes zoomin { from { transform:scale(.85); opacity:0; } }
+  .viewer .vname { color:#fff; font-weight:700; font-size:14px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .viewer .vhint { color:#D6CFC4; font-size:13px; text-align:center; }
+  .viewer .vbtns { display:flex; gap:10px; }
+  .viewer button { border:0; border-radius:14px; padding:12px 20px; font-size:16px; font-weight:800; }
+  .viewer .dl { background:linear-gradient(180deg,#FBBF24,var(--accent)); color:#1c1917; }
+  .viewer .close { background:#3A3128; color:#fff; }
+
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
   #confetti { position:fixed; inset:0; pointer-events:none; width:100%; height:100%; }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation:none !important; transition:none !important; } }
@@ -114,9 +149,18 @@ PHONE_PAGE = r"""<!doctype html>
     <img src="/logo.png" alt="" class="logo">
     <div>
       <h1>ShutterShuttle</h1>
-      <p class="sub">Beaming photos to <b>{{PC_NAME}}</b></p>
+      <p class="sub">Connected to <b>{{PC_NAME}}</b></p>
     </div>
   </header>
+
+  <section class="inbox" id="inbox" hidden>
+    <div class="inhead">
+      <div><div class="intitle">📥 From your PC</div><div class="insub" id="inSub"></div></div>
+      <button class="saveall" id="saveAll">Save all</button>
+    </div>
+    <div class="grid" id="grid"></div>
+    <p class="intip">Tap a photo, then <b>tap and hold</b> it to <b>Save to Photos</b>.<br>Downloads go to the Files app.</p>
+  </section>
 
   <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
     <input id="files" type="file" multiple accept="image/*,video/*">
@@ -124,8 +168,8 @@ PHONE_PAGE = r"""<!doctype html>
 
   <div class="hello">
     <div><b>⚡</b>Full quality, no email</div>
-    <div><b>♾️</b>Pick as many as you like</div>
     <div><b>🔁</b>Already sent? Skipped</div>
+    <div><b>📥</b>Your PC can send to you too</div>
   </div>
 
   <section class="stage">
@@ -148,6 +192,12 @@ PHONE_PAGE = r"""<!doctype html>
 
   <p class="tip">Keep this page open and your screen on until it says <b>Done</b>.<br>
      It's safe to re-send everything; photos already on your PC are skipped.</p>
+  <div class="viewer" id="viewer" hidden>
+    <div class="vname" id="vName"></div>
+    <div id="vMedia"></div>
+    <div class="vhint" id="vHint"></div>
+    <div class="vbtns"><button class="dl" id="vDl">⬇ Download</button><button class="close" id="vClose">Close</button></div>
+  </div>
   <canvas id="confetti"></canvas>
 
 <script>
@@ -357,6 +407,98 @@ function send(job) {
     xhr.send(file);
   });
 }
+
+// ---- From your PC: files the desktop app shares show up here ------------------------------
+const inbox = $("inbox"), grid = $("grid"), inSub = $("inSub"), viewer = $("viewer"), vMedia = $("vMedia");
+const PAGE = 60;                         // tiles drawn at a time; "Show more" adds the next batch
+let outItems = [], tiles = new Map(), saved = new Set(), showing = PAGE, polling = true, viewing = null;
+const fileUrl = (it, dl) => `/get/${encodeURIComponent(it.id)}?k=${encodeURIComponent(key)}` + (dl ? "&dl=1" : "");
+const kindOf = it => it.type.startsWith("image/") ? "image" : it.type.startsWith("video/") ? "video" : "file";
+
+async function pollOutbox() {
+  if (!polling) return;
+  if (document.visibilityState === "visible") {
+    try {
+      const r = await fetch("/outbox?k=" + encodeURIComponent(key), { cache: "no-store" });
+      if (r.status === 403) polling = false;
+      else if (r.ok) showOutbox((await r.json()).items);
+    } catch {}
+  }
+  setTimeout(pollOutbox, 3000);
+}
+
+function showOutbox(items) {
+  const before = outItems.length;
+  outItems = items;
+  inbox.hidden = !items.length;
+  if (!items.length) { tiles.forEach(t => t.remove()); tiles.clear(); return; }
+  const bytes = items.reduce((n, it) => n + it.size, 0);
+  inSub.textContent = `${num(items.length)} file${items.length === 1 ? "" : "s"} · ${fmt(bytes)}`;
+  if (items.length > before && before) bump(inSub);
+  const ids = new Set(items.map(it => it.id));
+  for (const [id, t] of tiles) if (!ids.has(id)) { t.remove(); tiles.delete(id); }
+  items.slice(0, showing).forEach((it, i) => { if (!tiles.has(it.id)) addTile(it, i); });
+  let more = grid.querySelector(".more");
+  if (items.length > showing) {
+    if (!more) { more = document.createElement("button"); more.className = "more"; more.onclick = () => { showing += PAGE; showOutbox(outItems); }; }
+    more.textContent = `Show ${num(Math.min(PAGE, items.length - showing))} more`;
+    grid.append(more);
+  } else if (more) more.remove();
+}
+
+function addTile(it, i) {
+  const t = document.createElement("div");
+  t.className = "tile" + (saved.has(it.id) ? " saved" : "");
+  t.style.animationDelay = Math.min(i % PAGE, 12) * 40 + "ms";
+  const kind = kindOf(it);
+  if (kind === "image") t.innerHTML = `<img loading="lazy" decoding="async" alt="">`, t.firstChild.src = fileUrl(it);
+  else if (kind === "video") t.innerHTML = `<video muted playsinline preload="metadata"></video><span class="tag">🎬 ${fmt(it.size)}</span>`, t.firstChild.src = fileUrl(it) + "#t=0.1";
+  else t.innerHTML = `<div class="glyph">📄</div><span class="tag"></span>`, t.querySelector(".tag").textContent = it.name;
+  t.insertAdjacentHTML("beforeend", '<span class="got">✓</span>');
+  t.onclick = () => openViewer(it);
+  tiles.set(it.id, t);
+  grid.insertBefore(t, grid.querySelector(".more"));
+}
+
+function markSaved(it) { saved.add(it.id); tiles.get(it.id)?.classList.add("saved"); }
+function download(it) {
+  const a = document.createElement("a");
+  a.href = fileUrl(it, true); a.download = it.name;
+  document.body.append(a); a.click(); a.remove();
+  markSaved(it);
+}
+
+function openViewer(it) {
+  viewing = it;
+  const kind = kindOf(it);
+  $("vName").textContent = it.name;
+  vMedia.innerHTML = "";
+  const m = document.createElement(kind === "video" ? "video" : "img");
+  m.className = "media";
+  if (kind === "video") { m.controls = true; m.playsInline = true; }
+  if (kind !== "file") { m.src = fileUrl(it); vMedia.append(m); }
+  $("vHint").textContent = kind === "image" ? "Tap and hold the photo → Save to Photos"
+    : kind === "video" ? "Download it, then in Files tap Share → Save Video" : fmt(it.size);
+  viewer.hidden = false;
+}
+function closeViewer() { viewer.hidden = true; vMedia.innerHTML = ""; viewing = null; }
+$("vClose").onclick = closeViewer;
+viewer.addEventListener("click", e => { if (e.target === viewer) closeViewer(); });
+$("vDl").onclick = () => viewing && download(viewing);
+
+$("saveAll").onclick = async () => {
+  const btn = $("saveAll"), todo = outItems.slice();
+  btn.disabled = true;
+  for (let i = 0; i < todo.length; i++) {
+    btn.textContent = `Saving ${i + 1}/${todo.length}`;
+    download(todo[i]);
+    await new Promise(r => setTimeout(r, 900));   // one at a time, so the browser doesn't drop any
+  }
+  btn.textContent = "Saved ✓"; btn.disabled = false;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) confetti();
+  setTimeout(() => { btn.textContent = "Save all"; }, 2500);
+};
+pollOutbox();
 
 // A little celebration when a batch finishes.
 function confetti() {

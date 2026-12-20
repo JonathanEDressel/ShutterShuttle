@@ -1,4 +1,4 @@
-"""Tiny local web server that receives photos uploaded from a phone's browser."""
+"""Tiny local web server: receives photos uploaded from a phone's browser, and hands the phone files the PC shares."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import html
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -15,7 +16,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from .phone_page import PHONE_PAGE
 
@@ -26,6 +27,10 @@ _ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 _PUBLIC_IMAGES = {"/logo.png": "logo-256.png", "/apple-touch-icon.png": "apple-touch-icon.png"}
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+_RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
+for _ext, _type in ((".heic", "image/heic"), (".heif", "image/heif"), (".mov", "video/quicktime"), (".mp4", "video/mp4"),
+                    (".m4v", "video/x-m4v"), (".webp", "image/webp"), (".dng", "image/x-adobe-dng")):
+    mimetypes.add_type(_type, _ext)
 
 
 def safe_filename(name: str) -> str:
@@ -94,10 +99,75 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(403, body.encode(), "text/html; charset=utf-8")
             page = PHONE_PAGE.replace("{{PC_NAME}}", html.escape(socket.gethostname()))
             return self._send(200, page.encode(), "text/html; charset=utf-8")
+        if url.path == "/outbox":
+            if not self._authorized(qs):
+                return self._send_json(403, {"error": "Expired link. Scan the QR code again."})
+            return self._send_json(200, {"items": self.server.app.outbox_list()})
+        if url.path.startswith("/get/"):
+            if not self._authorized(qs):
+                return self._send(403, b"Expired link", "text/plain")
+            return self._serve_outgoing(url.path[5:], download=qs.get("dl") == ["1"])
         if url.path in _PUBLIC_IMAGES:
             with open(os.path.join(_ASSETS, _PUBLIC_IMAGES[url.path]), "rb") as f:
                 return self._send(200, f.read(), "image/png")
         self._send(404, b"Not found", "text/plain")
+
+    def _serve_outgoing(self, item_id: str, download: bool) -> None:
+        """Stream a file the PC shared. Supports Range requests (Safari needs them for videos)."""
+        app = self.server.app
+        item = app.outbox.get(item_id)
+        if not item:
+            return self._send(404, b"Not shared any more", "text/plain")
+        try:
+            f = open(item["path"], "rb")
+        except OSError:
+            return self._send(404, b"That file is gone from the PC", "text/plain")
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            start, end, status = 0, size - 1, 200
+            m = _RANGE.match(self.headers.get("Range", "").strip())
+            if m and size:
+                a, b = m.groups()
+                if a:
+                    start, end = int(a), min(int(b), size - 1) if b else size - 1
+                elif b:
+                    start, end = max(0, size - int(b)), size - 1
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+            length = end - start + 1 if size else 0
+            self.send_response(status)
+            self.send_header("Content-Type", item["type"])
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=3600")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            disposition = "attachment" if download else "inline"
+            self.send_header("Content-Disposition", f"{disposition}; filename*=UTF-8''{quote(item['name'])}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            f.seek(start)
+            remaining = length
+            try:
+                while remaining > 0:
+                    chunk = f.read(min(CHUNK, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except OSError:
+                return  # the phone hung up; it can try again
+        if download and remaining == 0 and end == size - 1:
+            app.emit("sent", name=item["name"], size=size)
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_POST(self):
         url = urlparse(self.path)
@@ -200,6 +270,7 @@ class ShuttleServer:
         self._lock = threading.Lock()
         self._hashes: dict[tuple, str] = {}
         self.ids = itertools.count(1)
+        self.outbox: dict[str, dict] = {}   # files the PC is sharing with the phone, by random id
         self._httpd: _HTTPServer | None = None
 
     def start(self, preferred_port: int = 8765) -> int:
@@ -231,6 +302,34 @@ class ShuttleServer:
             self.on_event({"type": kind, **data})
         except Exception:  # noqa: BLE001 - never let a GUI hiccup break an upload
             pass
+
+    # ---- PC -> phone ----------------------------------------------------------------------
+    def share(self, paths) -> int:
+        """Offer files to the phone. Returns how many were newly added."""
+        added = 0
+        with self._lock:
+            already = {item["path"] for item in self.outbox.values()}
+            for path in paths:
+                path = os.path.abspath(path)
+                if path in already or not os.path.isfile(path):
+                    continue
+                name = os.path.basename(path)
+                self.outbox[secrets.token_urlsafe(8)] = {
+                    "path": path, "name": name, "size": os.path.getsize(path), "added": time.time(),
+                    "type": mimetypes.guess_type(name)[0] or "application/octet-stream",
+                }
+                already.add(path)
+                added += 1
+        return added
+
+    def clear_outbox(self) -> None:
+        with self._lock:
+            self.outbox.clear()
+
+    def outbox_list(self) -> list[dict]:
+        with self._lock:
+            items = list(self.outbox.items())
+        return [{"id": i, "name": it["name"], "size": it["size"], "type": it["type"]} for i, it in items]
 
     def _variants(self, folder: str, name: str):
         """Existing files that could be this photo: name, name (1), name (2), ..."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import faulthandler
 import itertools
 import math
 import os
@@ -10,14 +11,16 @@ import random
 import socket
 import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
+import traceback
 import webbrowser
 from tkinter import filedialog, messagebox
 
 import qrcode
 
-from . import config, support
+from . import __version__, config, support, updater
 from .server import ShuttleServer
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -113,6 +116,29 @@ def reveal(path: str, select: bool = False) -> None:
         subprocess.Popen(["xdg-open", os.path.dirname(path) if select else path])
 
 
+def screen_locked() -> bool:
+    """True while Windows is locked (or a secure screen like UAC is up). Drawing then is pointless and risky."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    user32 = ctypes.windll.user32
+    user32.OpenInputDesktop.restype = ctypes.c_void_p
+    user32.CloseDesktop.argtypes = [ctypes.c_void_p]
+    desk = user32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+    if not desk:
+        return True
+    user32.CloseDesktop(desk)
+    return False
+
+
+def log(text: str) -> None:
+    try:
+        with open(config.LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text.rstrip()}\n")
+    except OSError:
+        pass
+
+
 # ---- the app ----------------------------------------------------------------------------------
 class App:
     def __init__(self, root: tk.Tk):
@@ -131,7 +157,12 @@ class App:
         self.heart_size = 0
         self.ants = 0
         self.count = 0
+        self.sent_count = 0
         self.feed: list[int] = []
+        self.hidden = False
+        self.hidden_checked = 0.0
+        self.update_info: dict | None = None
+        self.update_note: str | None = None     # shown in the status line while an update downloads
 
         folder = self.cfg["folder"]
         try:
@@ -157,6 +188,9 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self._quit)
         root.after(100, self._poll)
         root.after(16, self._tick)
+        updater.cleanup_after_update()
+        root.after(15000, updater.cleanup_after_update)   # in case the old copy was still closing
+        root.after(4000, lambda: threading.Thread(target=self._check_for_update, daemon=True).start())
 
     @property
     def url(self) -> str:
@@ -215,6 +249,19 @@ class App:
         c.create_text(p(90), p(34), text="ShutterShuttle", anchor="w", font=(FONT, 20, "bold"), fill=INK)
         c.create_text(p(91), p(62), text="Phone photos, straight to this PC.", anchor="w",
                       font=(FONT, 10), fill=MUTED)
+
+        # Send to phone: pick files on the PC, they show up on the phone page
+        send_bg = self._rr(462, 30, 592, 62, 16, fill=ACCENT, outline="", tags="send")
+        self._rr(478, 38, 490, 55, 3, fill="", outline="#1c1917", width=p(1.6), tags="send")   # little phone
+        c.create_line(p(482), p(52), p(486), p(52), fill="#1c1917", width=p(1.4), tags="send")
+        c.create_text(p(538), p(46), text="Send to phone", font=(FONT, 9, "bold"), fill="#1c1917", tags="send")
+        self._clickable("send", self._send_to_phone)
+        c.tag_bind("send", "<Enter>", lambda _e: c.itemconfigure(send_bg, fill=ACCENT_DARK), add="+")
+        c.tag_bind("send", "<Leave>", lambda _e: c.itemconfigure(send_bg, fill=ACCENT), add="+")
+        self.badge_bg = c.create_oval(0, 0, 0, 0, fill=PINK, outline=BG, width=p(2), tags="badge", state="hidden")
+        self.badge_text = c.create_text(p(590), p(31), text="", font=(FONT, 8, "bold"), fill=CARD, tags="badge",
+                                        state="hidden")
+        self._clickable("badge", self._clear_outbox)
 
         # Support button: a heart that beats now and then
         self._rr(604, 30, 700, 62, 16, fill=CARD, outline="#F9D3E5", width=p(1.5), tags="support")
@@ -301,7 +348,31 @@ class App:
     def animate(self, duration: float, step, done=None, ease=ease_out) -> None:
         self.tweens.append([time.perf_counter(), duration, step, done, ease])
 
+    def _check_hidden(self) -> bool:
+        """Minimized or screen locked: stop drawing. Tk on Windows can crash if it repaints while Windows
+        can't give it drawing memory (locked screen, display asleep, PC low on memory), so don't ask it to."""
+        now = time.perf_counter()
+        if now - self.hidden_checked > 0.5:
+            self.hidden_checked = now
+            try:
+                self.hidden = self.root.state() == "iconic" or screen_locked()
+            except Exception:  # noqa: BLE001
+                self.hidden = False
+        return self.hidden
+
     def _tick(self) -> None:
+        delay = 250
+        try:
+            if not self._check_hidden():
+                self._draw_frame()
+                busy = self.tweens or self.flights or self.active
+                delay = 16 if busy else 33   # 60 fps while things move, 30 fps while idle
+        except Exception:  # noqa: BLE001 - log it, keep the window alive
+            log("tick failed:\n" + traceback.format_exc())
+        finally:
+            self.root.after(delay, self._tick)
+
+    def _draw_frame(self) -> None:
         c, p = self.c, self.p
         now = time.perf_counter()
         t = now - self.t0
@@ -320,7 +391,7 @@ class App:
         else:
             c.itemconfigure(self.path, fill="#EBCB98")
 
-        if not (self.count or self.active or self.feed):
+        if not (self.count or self.active or self.feed or self.sent_count or self.update_note):
             c.itemconfigure(self.status, text="Waiting for your phone" + "." * (int(t * 2) % 4))
 
         beat = (t % 6.0) / 0.9                                                # heart: lub-dub every 6 s
@@ -340,12 +411,12 @@ class App:
                     if done:
                         done()
             except (tk.TclError, IndexError, ValueError):
-                self.tweens.remove(tw)   # its canvas item went away; drop the tween
-
-        self.root.after(16, self._tick)
+                if tw in self.tweens:
+                    self.tweens.remove(tw)   # its canvas item went away; drop the tween
 
     # ---- animations ------------------------------------------------------------------------
-    def _launch_flight(self) -> None:
+    def _launch_flight(self, outgoing: bool = False) -> None:
+        """A little photo arcs from the QR card into the folder, or (outgoing) out of the folder to the phone."""
         now = time.perf_counter()
         if self.flights >= 6 or now - self.last_flight < 0.2:   # keep it lively, not chaotic
             return
@@ -356,11 +427,14 @@ class App:
         sx, sy = FLIGHT_FROM
         vx, vy = FLIGHT_VIA[0] + random.uniform(-20, 20), FLIGHT_VIA[1] + random.uniform(-20, 25)
         ex, ey = FOLDER[0], FOLDER[1] + 4
+        if outgoing:
+            sx, sy, ex, ey = ex, ey - 14, sx, sy
         self._rr(sx - 18, sy - 15, sx + 18, sy + 15, 5, fill=CARD, outline="#E2CFAF", width=p(1.5), tags=tag)
         c.create_oval(p(sx + 3), p(sy - 10), p(sx + 11), p(sy - 2), fill=ACCENT, outline="", tags=tag)
         c.create_polygon(p(sx - 13), p(sy + 10), p(sx - 3), p(sy - 3), p(sx + 4), p(sy + 5), p(sx + 8), p(sy + 1),
                          p(sx + 13), p(sy + 10), fill=DEEP, outline="", tags=tag)
-        c.tag_raise("folder_front")     # so the photo slides in behind the front flap
+        if not outgoing:
+            c.tag_raise("folder_front")     # so the photo slides in behind the front flap
         state = {"x": sx, "y": sy, "s": 1.0}
 
         def step(q: float) -> None:
@@ -368,14 +442,23 @@ class App:
             y = (1 - q) ** 2 * sy + 2 * (1 - q) * q * vy + q * q * ey
             c.move(tag, p(x - state["x"]), p(y - state["y"]))
             state["x"], state["y"] = x, y
-            s = 1.0 if q < 0.7 else 1 - 0.5 * (q - 0.7) / 0.3
+            if outgoing:   # pops out of the folder, then shrinks into the phone's QR card
+                s = 0.5 + 0.5 * min(1.0, q / 0.25) if q < 0.75 else 1 - 0.6 * (q - 0.75) / 0.25
+            else:
+                s = 1.0 if q < 0.7 else 1 - 0.5 * (q - 0.7) / 0.3
             c.scale(tag, p(x), p(y), s / state["s"], s / state["s"])
             state["s"] = s
+
+        if outgoing:
+            c.scale(tag, p(sx), p(sy), 0.5, 0.5)
+            state["s"] = 0.5
+            self._bounce_folder()
 
         def done() -> None:
             c.delete(tag)
             self.flights -= 1
-            self._bounce_folder()
+            if not outgoing:
+                self._bounce_folder()
 
         self.animate(0.95, step, done, ease_in_out)
 
@@ -491,39 +574,8 @@ class App:
                            "yourself, chipping in keeps it going. Thank you!",
                  font=(FONT, 9), fg=MUTED, bg=BG, wraplength=p(360), justify="left").pack(anchor="w", pady=(p(4), p(12)))
 
-        # One time / Monthly / Annual toggle
-        toggle = tk.Frame(win, bg=CREAM, padx=p(3), pady=p(3))
-        toggle.pack(fill="x")
-        tiers = tk.Frame(win, bg=BG)
-        tiers.pack(fill="x", pady=(p(8), 0))
-        tabs: dict[str, tk.Button] = {}
-
-        def show(kind: str) -> None:
-            for name, b in tabs.items():
-                b.configure(bg=CARD if name == kind else CREAM, fg=INK if name == kind else MUTED)
-            for child in tiers.winfo_children():
-                child.destroy()
-            rows = [support.ONE_TIME] if kind == "One time" else support.TIERS[kind]
-            for name, price, link in rows:
-                row = tk.Frame(tiers, bg=CARD, padx=p(14), pady=p(8), highlightthickness=1,
-                               highlightbackground="#F0E2CC")
-                row.pack(fill="x", pady=(0, p(6)))
-                tk.Label(row, text=name, font=(FONT, 10, "bold"), fg=INK, bg=CARD).pack(side="left")
-                tk.Label(row, text=f"  {price}", font=(FONT, 9), fg=MUTED, bg=CARD).pack(side="left")
-                button(row, "Give" if kind == "One time" else "Choose",
-                       lambda u=link: webbrowser.open(u), primary=True).pack(side="right")
-
-        for kind in ("One time", "Monthly", "Annual"):
-            tabs[kind] = tk.Button(toggle, text=kind, relief="flat", borderwidth=0, cursor="hand2",
-                                   font=(FONT, 9, "bold"), activebackground=CARD, pady=p(3),
-                                   command=lambda k=kind: show(k))
-            tabs[kind].pack(side="left", fill="x", expand=True)
-        show("One time")
-
-        sponsor = tk.Frame(win, bg=BG)
-        sponsor.pack(fill="x", pady=(p(4), 0))
-        tk.Label(sponsor, text="Prefer GitHub?", font=(FONT, 9), fg=MUTED, bg=BG).pack(side="left")
-        button(sponsor, "♥ Sponsor on GitHub", lambda: webbrowser.open(support.GITHUB_SPONSORS)).pack(side="right")
+        button(win, "♥  Sponsor on GitHub", lambda: webbrowser.open(support.GITHUB_SPONSORS),
+               primary=True).pack(fill="x", ipady=p(4))
 
         tk.Label(win, text="Or send crypto", font=(FONT, 10, "bold"), fg=INK, bg=BG).pack(anchor="w", pady=(p(14), p(4)))
         for label, address in support.CRYPTO:
@@ -544,9 +596,6 @@ class App:
                 win.after(1200, lambda: b.winfo_exists() and b.configure(text="Copy"))
             line.copy_button = button(line, "Copy", copy, width=7)  # type: ignore[attr-defined]
             line.copy_button.pack(side="left", padx=(p(6), 0))  # type: ignore[attr-defined]
-
-        tk.Label(win, text="Card payments are handled securely by Stripe.", font=(FONT, 8), fg=MUTED,
-                 bg=BG).pack(anchor="w", pady=(p(12), 0))
 
         # Centre over the main window and fade in
         win.update_idletasks()
@@ -571,6 +620,41 @@ class App:
         self._update_subcaption()
         self._toast(f"Using {self.addresses[self.addr_index]}")
 
+    def _send_to_phone(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="Pick photos or videos to send to your phone", initialdir=self.server.folder,
+            filetypes=[("Photos & videos", "*.jpg *.jpeg *.png *.heic *.heif *.gif *.webp *.mov *.mp4 *.m4v"),
+                       ("All files", "*.*")])
+        if not paths:
+            return
+        added = self.server.share(paths)
+        self._update_badge()
+        if not added:
+            self._toast("Already on its way")
+            return
+        self._toast(f"{added} ready on your phone" if added > 1 else "1 file ready on your phone")
+        for i in range(min(added, 4)):
+            self.root.after(i * 220, lambda: self._launch_flight(outgoing=True))
+
+    def _update_badge(self) -> None:
+        n = len(self.server.outbox)
+        state = "normal" if n else "hidden"
+        label = f"{n:,}" if n < 1000 else "999+"
+        r = 9 + 3 * max(0, len(label) - 1)
+        self.c.coords(self.badge_bg, self.p(590 - r), self.p(31 - 9), self.p(590 + r), self.p(31 + 9))
+        self.c.itemconfigure(self.badge_bg, state=state)
+        self.c.itemconfigure(self.badge_text, text=label, state=state)
+        if n:
+            self.animate(0.35, lambda q: self.c.itemconfigure(
+                self.badge_text, font=(FONT, 8 + round(4 * math.sin(math.pi * q)), "bold")), ease=linear)
+
+    def _clear_outbox(self) -> None:
+        n = len(self.server.outbox)
+        if n and messagebox.askyesno(config.APP_NAME, f"Stop offering {n:,} file{'s' if n != 1 else ''} to your phone?\n\n"
+                                     "Nothing is deleted. They just disappear from the phone page."):
+            self.server.clear_outbox()
+            self._update_badge()
+
     def _choose_folder(self) -> None:
         chosen = filedialog.askdirectory(title="Where should photos land?", initialdir=self.server.folder,
                                          mustexist=False)
@@ -592,6 +676,78 @@ class App:
         self.c.itemconfigure(self.folder_label, text=shorten(chosen, 34, keep_end=True))
         self._bounce_folder()
 
+    # ---- updates ---------------------------------------------------------------------------
+    def _check_for_update(self) -> None:   # background thread: only touches the event queue
+        try:
+            info = updater.check()
+        except Exception as exc:  # noqa: BLE001 - offline, rate-limited, ... try again next launch
+            log(f"update check skipped: {exc}")
+            return
+        if info:
+            self.events.put({"type": "update_available", "info": info})
+
+    def _offer_update(self) -> None:
+        info = self.update_info
+        if not info:
+            return
+        if self.active:                      # never interrupt a transfer; ask once it's finished
+            self.root.after(5000, self._offer_update)
+            return
+        lines = [ln.strip() for ln in info["notes"].splitlines()]
+        bullets = [ln for ln in lines if ln.startswith(("- ", "* "))] or [ln for ln in lines if ln]
+        notes = [ln.strip("-*# ").replace("**", "").replace("`", "") for ln in bullets][:6]
+        text = f"ShutterShuttle {info['version']} is out. You have {__version__}."
+        if notes:
+            text += "\n\nWhat's new:\n" + "\n".join("•  " + shorten(ln, 90) for ln in notes)
+        self_update = updater.can_self_update() and info.get("asset_url")
+        text += ("\n\nUpdate now? It takes a few seconds, then ShutterShuttle restarts." if self_update
+                 else "\n\nOpen the download page?")
+        if not messagebox.askyesno(f"{config.APP_NAME} update", text, parent=self.root):
+            return
+        if not self_update:
+            webbrowser.open(info["page"])
+            return
+        self.update_note = "Downloading update…"
+        self._update_status()
+
+        def work() -> None:
+            last = [0.0]
+
+            def progress(got: int, total: int) -> None:
+                now = time.perf_counter()
+                if total and now - last[0] > 0.2:
+                    last[0] = now
+                    self.events.put({"type": "update_progress", "pct": int(100 * got / total)})
+            try:
+                path = updater.download(info, progress)
+                self.events.put({"type": "update_ready", "path": path})
+            except Exception as exc:  # noqa: BLE001
+                log("update download failed:\n" + traceback.format_exc())
+                self.events.put({"type": "update_failed", "message": str(exc)})
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_update(self, path: str) -> None:
+        self.update_note = "Restarting on the new version…"
+        self._update_status()
+        self.root.update_idletasks()
+        self.server.stop()
+        try:
+            updater.install_and_restart(path)
+        except Exception as exc:  # noqa: BLE001
+            log("update install failed:\n" + traceback.format_exc())
+            self.server.start(self.server.port)
+            self._update_failed(str(exc))
+            return
+        self.root.destroy()
+
+    def _update_failed(self, message: str) -> None:
+        self.update_note = None
+        self._update_status()
+        info = self.update_info or {}
+        if messagebox.askyesno(f"{config.APP_NAME} update", f"The update didn't work:\n{message}\n\n"
+                               "Open the download page to get it by hand?", parent=self.root):
+            webbrowser.open(info.get("page", updater.RELEASES_PAGE))
+
     # ---- events from the server ------------------------------------------------------------
     def _poll(self) -> None:
         batch: list[dict] = []
@@ -600,23 +756,33 @@ class App:
                 batch.append(self.events.get_nowait())
         except queue.Empty:
             pass
-        if batch:
-            self._handle_batch(batch)
-        self.root.after(100, self._poll)
+        try:
+            if batch:
+                self._handle_batch(batch)
+        except Exception:  # noqa: BLE001 - log it, keep receiving
+            log("event handling failed:\n" + traceback.format_exc())
+        finally:
+            self.root.after(100, self._poll)
 
     def _handle_batch(self, batch: list[dict]) -> None:
         """Apply a burst of server events at once, so hundreds of quick photos don't swamp the animations."""
         feed: list[tuple[str, str, str | None]] = []
-        new_flights = landed = 0
+        new_flights = landed = sent = 0
         errors = False
         for ev in batch:
             kind, uid, name = ev["type"], ev.get("id"), ev.get("name", "")
+            if kind.startswith("update_"):
+                self._handle_update_event(ev)
+                continue
             if kind == "receiving":
                 self.active[uid] = [name, ev.get("size", 0), 0]
                 new_flights += 1
             elif kind == "progress":
                 if uid in self.active:
                     self.active[uid][2] = ev.get("received", 0)
+            elif kind == "sent":
+                sent += 1
+                feed.append((f"↗  {name} sent to phone", INK, None))
             elif kind == "skipped":
                 feed.append((f"↺  {ev.get('count', 0):,} already here, skipped", MUTED, None))
             else:
@@ -631,23 +797,42 @@ class App:
                     errors = True
                     feed.append((f"✗  {name}: {ev.get('message', 'failed')}", BAD, None))
 
-        if new_flights:
+        hidden = self._check_hidden()
+        if new_flights and not hidden:
             self._launch_flight()
+        if sent:
+            self.sent_count += sent
+            if not hidden:
+                self._launch_flight(outgoing=True)
         if landed:
             self.count += landed
             self._pop_counter()
             now = time.perf_counter()
-            if now - self.last_confetti > 0.8:
+            if now - self.last_confetti > 0.8 and not hidden:
                 self.last_confetti = now
                 self._confetti(FOLDER[0], FOLDER[1] - 40, n=24 if landed == 1 else 34)
-        if errors:
+        if errors and not hidden:
             self._shake_folder()
         for text, color, path in feed[-len(FEED_Y):]:
             self._add_feed(text, color, path)
         self._update_status()
 
+    def _handle_update_event(self, ev: dict) -> None:
+        kind = ev["type"]
+        if kind == "update_available":
+            self.update_info = ev["info"]
+            self.root.after(0, self._offer_update)        # outside event handling, so the dialog can't stall it
+        elif kind == "update_progress":
+            self.update_note = f"Downloading update… {ev['pct']}%"
+        elif kind == "update_ready":
+            self.root.after(0, lambda: self._install_update(ev["path"]))
+        elif kind == "update_failed":
+            self.root.after(0, lambda: self._update_failed(ev["message"]))
+
     def _update_status(self) -> None:
-        if self.active:
+        if self.update_note:
+            self.c.itemconfigure(self.status, text=self.update_note, fill=DEEP)
+        elif self.active:
             total = sum(a[1] for a in self.active.values())
             got = sum(a[2] for a in self.active.values())
             pct = int(100 * got / total) if total else 0
@@ -657,8 +842,11 @@ class App:
             else:
                 text = f"Receiving {len(self.active)} files · {human_size(got)} of {human_size(total)}"
             self.c.itemconfigure(self.status, text=text, fill=DEEP)
-        elif self.count:
-            self.c.itemconfigure(self.status, text=f"{human_size(self.total_bytes)} landed this session", fill=MUTED)
+        elif self.count or self.sent_count:
+            parts = [f"{human_size(self.total_bytes)} landed"] if self.count else []
+            if self.sent_count:
+                parts.append(f"{self.sent_count:,} sent to phone")
+            self.c.itemconfigure(self.status, text=" · ".join(parts), fill=MUTED)
         else:
             self.c.itemconfigure(self.status, text="", fill=MUTED)
 
@@ -667,7 +855,23 @@ class App:
         self.root.destroy()
 
 
+def _start_crash_log():
+    """Keep a small log so a crash can be explained: Python errors, plus a traceback if native code dies."""
+    try:
+        os.makedirs(os.path.dirname(config.LOG_PATH), exist_ok=True)
+        if os.path.exists(config.LOG_PATH) and os.path.getsize(config.LOG_PATH) > 512 * 1024:
+            os.replace(config.LOG_PATH, config.LOG_PATH + ".old")
+        handle = open(config.LOG_PATH, "a", encoding="utf-8", buffering=1)
+        handle.write(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')}  ShutterShuttle started\n")
+        faulthandler.enable(handle)
+        return handle
+    except OSError:
+        return None
+
+
 def main() -> None:
+    crash_log = _start_crash_log()  # noqa: F841 - must stay open for faulthandler
+    sys.excepthook = lambda *exc: log("".join(traceback.format_exception(*exc)))
     if sys.platform == "win32":
         try:
             import ctypes
@@ -676,5 +880,6 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
     root = tk.Tk()
+    root.report_callback_exception = lambda *exc: log("".join(traceback.format_exception(*exc)))
     App(root)
     root.mainloop()
