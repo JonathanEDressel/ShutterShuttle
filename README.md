@@ -16,7 +16,8 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 - **No phone app to install.** The iPhone uses Safari.
 - **No cloud, no account.** Photos go straight from phone to PC over your own Wi-Fi and never touch the internet.
 - **Full quality.** No email compression or attachment limits, and videos work too.
-- **Skips duplicates.** Re-sending a photo you already have does nothing, so it's safe to just select everything.
+- **Built for big batches.** Send thousands of photos or multi-GB videos at once. Uploads stream straight to disk, retry on their own if the Wi-Fi drops, and the phone stays awake until they finish.
+- **Skips duplicates instantly.** Before uploading, the phone asks the PC which photos it already has and skips them, so re-selecting your whole camera roll only sends what's new.
 
 ## How to use it
 
@@ -61,7 +62,7 @@ To redraw the logo after changing its design: `pip install pillow` and then `pyt
 | File | What it does |
 | --- | --- |
 | `shuttershuttle/server.py` | Small built-in HTTP server. Streams each upload to disk, checks for duplicates by SHA-256, and avoids overwriting files that share a name |
-| `shuttershuttle/phone_page.py` | The mobile web page: photo picker, upload progress for each file, retry, and keeping the screen awake |
+| `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, 3 uploads at a time with automatic retry, a short list of recent files so huge batches stay fast, keeping the screen awake, and confetti |
 | `shuttershuttle/gui.py` | The animated Tkinter window. The QR code and every animation are drawn on one canvas |
 | `shuttershuttle/support.py` | Donation links shown in the app's Support panel |
 | `shuttershuttle/config.py` | Remembers your chosen folder (`%APPDATA%\ShutterShuttle\config.json`) |

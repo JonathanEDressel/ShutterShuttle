@@ -1,85 +1,256 @@
-"""The web page the phone opens after scanning the QR code. Kept inline so packaging stays simple."""
+"""The web page the phone opens after scanning the QR code. Kept inline so packaging stays simple.
+
+Built for big batches: files the PC already has are skipped before uploading, only a short list of rows is
+kept on screen, dropped uploads retry on their own and the screen is kept awake while sending.
+"""
 
 PHONE_PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#FFF8EE">
+<meta name="theme-color" content="#FFF3E0">
 <title>ShutterShuttle</title>
 <link rel="icon" href="/logo.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
-  :root { --bg:#FFF8EE; --card:#fff; --ink:#1F2937; --muted:#6B7280; --accent:#F59E0B; --ok:#16A34A; --bad:#DC2626; --track:#F3E8D6; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--ink);
-         padding:28px 18px calc(28px + env(safe-area-inset-bottom)); max-width:560px; margin-inline:auto; }
-  h1 { font-size:30px; margin:0; letter-spacing:-.5px; display:flex; align-items:center; gap:12px; }
-  h1 .logo { width:48px; height:48px; border-radius:12px; }
-  .sub { color:var(--muted); margin:6px 0 26px; font-size:16px; }
+  :root { --bg:#FFF8EE; --card:#fff; --ink:#1F2937; --muted:#7C8190; --accent:#F59E0B; --accent-dark:#D97706;
+          --deep:#EA580C; --ok:#16A34A; --bad:#DC2626; --track:#F6E7CF; --pink:#EC4899; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { background:var(--bg); }
+  body { margin:0 auto; max-width:560px; min-height:100vh; color:var(--ink);
+         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+         padding:22px 18px calc(30px + env(safe-area-inset-bottom));
+         background:radial-gradient(120% 60% at 50% -10%, #FFE2B3 0%, rgba(255,226,179,0) 60%), var(--bg); }
+
+  /* Header */
+  header { display:flex; align-items:center; gap:14px; }
+  .logo { width:56px; height:56px; border-radius:15px; box-shadow:0 6px 16px rgba(234,88,12,.25); animation:bob 3s ease-in-out infinite; }
+  h1 { font-size:28px; margin:0; letter-spacing:-.6px; line-height:1.05; }
+  .sub { color:var(--muted); margin:3px 0 0; font-size:15px; }
   .sub b { color:var(--ink); }
-  .pick { display:block; width:100%; padding:22px; border-radius:20px; background:var(--accent); color:#1c1917; font-size:21px;
-          font-weight:700; text-align:center; box-shadow:0 6px 0 #D97706; cursor:pointer; user-select:none; -webkit-user-select:none; }
-  .pick:active { transform:translateY(4px); box-shadow:0 2px 0 #D97706; }
+  @keyframes bob { 0%,100% { transform:translateY(0) rotate(-2deg); } 50% { transform:translateY(-5px) rotate(2deg); } }
+
+  /* Big pick button */
+  .pick { position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; gap:12px; margin-top:24px;
+          padding:22px; border-radius:22px; background:linear-gradient(180deg,#FBBF24,var(--accent)); color:#1c1917;
+          font-size:21px; font-weight:800; box-shadow:0 7px 0 var(--accent-dark), 0 14px 26px rgba(217,119,6,.28);
+          cursor:pointer; user-select:none; -webkit-user-select:none; transition:transform .08s, box-shadow .08s; }
+  .pick:active { transform:translateY(5px); box-shadow:0 2px 0 var(--accent-dark), 0 6px 12px rgba(217,119,6,.25); }
   .pick input { display:none; }
-  .summary { margin:22px 2px 8px; font-weight:600; min-height:1.3em; }
-  .overall { height:10px; background:var(--track); border-radius:5px; overflow:hidden; display:none; }
-  .overall > i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
-  .retry { display:none; margin-top:14px; width:100%; padding:14px; border-radius:14px; border:2px solid var(--bad);
-           background:#fff; color:var(--bad); font-size:16px; font-weight:600; }
-  ul { list-style:none; padding:0; margin:18px 0 0; }
-  li { background:var(--card); border-radius:14px; padding:11px 14px; margin-bottom:8px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .pick .cam { font-size:26px; display:inline-block; animation:wiggle 4s ease-in-out infinite; }
+  .pick::after { content:""; position:absolute; inset:0; background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);
+                 transform:translateX(-120%); animation:shine 3.5s ease-in-out infinite; }
+  .busy .pick { font-size:17px; padding:16px; }
+  @keyframes wiggle { 0%,80%,100% { transform:rotate(0); } 84% { transform:rotate(-14deg); } 88% { transform:rotate(12deg); } 92% { transform:rotate(-8deg); } 96% { transform:rotate(4deg); } }
+  @keyframes shine { 0%,60% { transform:translateX(-120%); } 100% { transform:translateX(120%); } }
+
+  /* Hello card (before anything is picked) */
+  .hello { margin-top:22px; display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .hello div { background:var(--card); border-radius:16px; padding:12px 8px; text-align:center; font-size:12.5px; color:var(--muted);
+               box-shadow:0 1px 3px rgba(0,0,0,.06); }
+  .hello b { display:block; font-size:22px; margin-bottom:4px; }
+  .busy .hello, .done .hello { display:none; }
+
+  /* Progress stage */
+  .stage { display:none; margin-top:22px; background:var(--card); border-radius:22px; padding:18px 18px 16px;
+           box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  .busy .stage, .done .stage, .checking .stage { display:block; }
+  .headline { display:flex; justify-content:space-between; align-items:baseline; gap:10px; }
+  .summary { font-weight:800; font-size:18px; }
+  .pct { font-weight:900; font-size:30px; color:var(--deep); font-variant-numeric:tabular-nums; }
+  .detail { color:var(--muted); font-size:13.5px; margin-top:2px; min-height:1.2em; }
+  .track { position:relative; height:46px; margin:14px 4px 6px; }
+  .rail { position:absolute; left:0; right:34px; top:50%; height:10px; margin-top:-5px; border-radius:5px; background:var(--track); overflow:hidden; }
+  .rail > i { display:block; height:100%; width:0; border-radius:5px; transition:width .35s ease;
+              background:repeating-linear-gradient(45deg,var(--accent) 0 10px,#FBBF24 10px 20px); background-size:28px 28px;
+              animation:stripes .8s linear infinite; }
+  .done .rail > i { animation:none; background:var(--ok); }
+  @keyframes stripes { to { background-position:28px 0; } }
+  .rider { position:absolute; top:50%; left:0; width:38px; height:38px; margin:-21px 0 0 -12px; transition:left .35s ease; }
+  .rider img { width:100%; height:100%; border-radius:10px; box-shadow:0 4px 10px rgba(234,88,12,.3); animation:hop .6s ease-in-out infinite alternate; }
+  .rider { transition:left .35s ease, opacity .4s ease, transform .4s ease; }
+  .done .rider { opacity:0; transform:translateX(18px) scale(.3); }   /* the camera dives into the folder */
+  .done .goal { animation:gulp .5s ease .2s; }
+  @keyframes hop { from { transform:translateY(1px) rotate(-3deg); } to { transform:translateY(-4px) rotate(3deg); } }
+  .goal { position:absolute; right:0; top:50%; margin-top:-17px; font-size:28px; line-height:34px; }
+  .gulp { animation:gulp .35s ease; }
+  @keyframes gulp { 50% { transform:scale(1.3) rotate(-6deg); } }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:999px; font-size:13px; font-weight:700;
+          background:#F0FDF4; color:var(--ok); font-variant-numeric:tabular-nums; }
+  .chip.dup { background:#F3F4F6; color:var(--muted); }
+  .chip.bad { background:#FEF2F2; color:var(--bad); }
+  .chip[hidden] { display:none; }
+  .pop { animation:pop .3s ease; }
+  @keyframes pop { 50% { transform:scale(1.18); } }
+
+  .retry { display:none; margin-top:14px; width:100%; padding:14px; border-radius:16px; border:2px solid var(--bad);
+           background:#fff; color:var(--bad); font-size:16px; font-weight:700; }
+
+  /* Recent files */
+  ul { list-style:none; padding:0; margin:16px 0 0; }
+  li { display:flex; align-items:center; gap:12px; background:var(--card); border-radius:14px; padding:10px 12px; margin-bottom:8px;
+       box-shadow:0 1px 2px rgba(0,0,0,.05); animation:slidein .3s ease; }
+  @keyframes slidein { from { opacity:0; transform:translateY(-8px); } }
+  .ico { width:34px; height:34px; flex:none; border-radius:10px; background:#FEF3C7; display:grid; place-items:center; font-size:18px; }
+  li.ok .ico { background:#DCFCE7; } li.bad .ico { background:#FEE2E2; }
+  .meta { flex:1; min-width:0; }
   .row { display:flex; justify-content:space-between; gap:10px; font-size:14px; }
-  .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .state { color:var(--muted); white-space:nowrap; }
-  .bar { height:5px; background:var(--track); border-radius:3px; margin-top:8px; overflow:hidden; }
+  .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .state { color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .bar { height:5px; background:var(--track); border-radius:3px; margin-top:7px; overflow:hidden; }
   .bar > i { display:block; height:100%; width:0; background:var(--accent); transition:width .15s; }
   li.ok .bar > i { background:var(--ok); } li.ok .state { color:var(--ok); }
   li.bad .bar > i { background:var(--bad); } li.bad .state { color:var(--bad); }
-  .tip { color:var(--muted); font-size:13px; margin-top:26px; line-height:1.45; }
+
+  .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
+  #confetti { position:fixed; inset:0; pointer-events:none; width:100%; height:100%; }
+  @media (prefers-reduced-motion: reduce) { *, *::after { animation:none !important; transition:none !important; } }
 </style>
 </head>
 <body>
-  <h1><img src="/logo.png" alt="" class="logo">ShutterShuttle</h1>
-  <p class="sub">Shuttling photos to <b>{{PC_NAME}}</b></p>
+  <header>
+    <img src="/logo.png" alt="" class="logo">
+    <div>
+      <h1>ShutterShuttle</h1>
+      <p class="sub">Beaming photos to <b>{{PC_NAME}}</b></p>
+    </div>
+  </header>
 
-  <label class="pick">📸 Choose photos &amp; videos
+  <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
     <input id="files" type="file" multiple accept="image/*,video/*">
   </label>
 
-  <div class="summary" id="summary"></div>
-  <div class="overall" id="overall"><i></i></div>
+  <div class="hello">
+    <div><b>⚡</b>Full quality, no email</div>
+    <div><b>♾️</b>Pick as many as you like</div>
+    <div><b>🔁</b>Already sent? Skipped</div>
+  </div>
+
+  <section class="stage">
+    <div class="headline"><div class="summary" id="summary"></div><div class="pct" id="pct"></div></div>
+    <div class="detail" id="detail"></div>
+    <div class="track">
+      <div class="rail"><i id="fill"></i></div>
+      <div class="rider" id="rider"><img src="/logo.png" alt=""></div>
+      <div class="goal" id="goal">📁</div>
+    </div>
+    <div class="chips">
+      <span class="chip" id="chipOk">✓ <span>0</span> sent</span>
+      <span class="chip dup" id="chipDup" hidden>↺ <span>0</span> already there</span>
+      <span class="chip bad" id="chipBad" hidden>✗ <span>0</span> failed</span>
+    </div>
+  </section>
+
   <button class="retry" id="retry">Retry failed</button>
   <ul id="list"></ul>
 
-  <p class="tip">Keep this page open and your screen on until everything shows ✓.
-     Photos you've already sent are skipped automatically.</p>
+  <p class="tip">Keep this page open and your screen on until it says <b>Done</b>.<br>
+     It's safe to re-send everything; photos already on your PC are skipped.</p>
+  <canvas id="confetti"></canvas>
 
 <script>
 const key = new URLSearchParams(location.search).get("k") || "";
+const CONCURRENCY = 3, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
 const $ = id => document.getElementById(id);
-const input = $("files"), list = $("list"), summary = $("summary"), overall = $("overall"), retryBtn = $("retry");
-let failed = [], active = 0, totals = { bytes: 0, sent: 0, ok: 0, dup: 0, bad: 0, count: 0 };
+const input = $("files"), list = $("list"), summary = $("summary"), detail = $("detail"), pctEl = $("pct"),
+      fill = $("fill"), rider = $("rider"), goal = $("goal"), retryBtn = $("retry"), pickText = $("pickText");
+const chips = { ok: $("chipOk"), dup: $("chipDup"), bad: $("chipBad") };
+const fresh = () => ({ count: 0, bytes: 0, sent: 0, up: 0, ok: 0, dup: 0, bad: 0, started: performance.now() });
+let stats = fresh(), queue = [], running = 0, failed = [], doneRows = [], frame = 0, wakeLock = null, waking = false;
+let shown = { ok: -1, dup: -1, bad: -1 }, celebrated = true, checking = false;
 
+const num = n => n.toLocaleString();
 const fmt = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
+const idle = () => running === 0 && queue.length === 0;
+const icon = f => (f.type || "").startsWith("video") ? "🎬" : "🖼️";
+const setMode = m => { document.body.className = m; };
 
-input.addEventListener("change", () => {
+input.addEventListener("click", () => {
+  if (!idle()) return;
+  setMode("checking");
+  summary.textContent = "Opening your photos…";
+  detail.textContent = "Big selections can take iOS a moment to prepare.";
+  pctEl.textContent = "";
+});
+input.addEventListener("cancel", () => { if (idle()) { setMode(stats.count ? "done" : ""); render(); } });
+
+input.addEventListener("change", async () => {
   const files = [...input.files];
   input.value = "";
-  if (files.length) run(files.map(file => ({ file, li: addRow(file) })));
+  if (!files.length) { if (idle()) setMode(stats.count ? "done" : ""); return; }
+  if (idle()) { stats = fresh(); shown = { ok: -1, dup: -1, bad: -1 }; doneRows.forEach(li => li.remove()); doneRows = []; }
+  celebrated = false;
+  checking = true;
+  setMode("checking");
+  summary.textContent = `Checking ${num(files.length)} files…`;
+  detail.textContent = "Seeing which ones your PC already has.";
+  pctEl.textContent = "";
+  const have = await alreadyOnPC(files);
+  checking = false;
+  files.forEach((file, i) => {
+    stats.count++; stats.bytes += file.size;
+    if (have.has(i)) { stats.dup++; stats.sent += file.size; }
+    else queue.push({ file, tries: 0, li: null });
+  });
+  pump();
+  render();
 });
 
 retryBtn.addEventListener("click", () => {
   const jobs = failed; failed = [];
-  retryBtn.style.display = "none";
-  totals.bad -= jobs.length;
-  jobs.forEach(j => { j.li.className = ""; setRow(j.li, 0, "waiting"); });
-  run(jobs, true);
+  jobs.forEach(j => { stats.bad--; stats.sent -= j.file.size; j.tries = 0; j.li.className = ""; setRow(j.li, 0, "waiting"); });
+  celebrated = false;
+  queue.push(...jobs);
+  pump();
+  render();
 });
+
+window.addEventListener("beforeunload", e => { if (!idle()) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !idle()) keepAwake(); });
+
+// Ask the PC which files it already has (same name and size) so they never get uploaded again.
+async function alreadyOnPC(files) {
+  const have = new Set();
+  for (let start = 0; start < files.length; start += CHECK_CHUNK) {
+    const part = files.slice(start, start + CHECK_CHUNK);
+    try {
+      const r = await fetch("/check?k=" + encodeURIComponent(key), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: part.map(f => ({ name: f.name, size: f.size })) }),
+      });
+      if (r.ok) (await r.json()).have.forEach(i => have.add(start + i));
+    } catch {}
+  }
+  return have;
+}
+
+function pump() {
+  while (running < CONCURRENCY && queue.length) {
+    running++;
+    send(queue.shift()).then(() => { running--; pump(); });
+  }
+  if (idle()) { wakeLock?.release().catch(() => {}); wakeLock = null; }
+  else keepAwake();
+  render();
+}
+
+async function keepAwake() {
+  if (wakeLock || waking || !navigator.wakeLock) return;
+  waking = true;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch {}
+  waking = false;
+}
 
 function addRow(file) {
   const li = document.createElement("li");
-  li.innerHTML = '<div class="row"><span class="name"></span><span class="state">waiting</span></div><div class="bar"><i></i></div>';
+  li.innerHTML = '<div class="ico"></div><div class="meta"><div class="row"><span class="name"></span>' +
+                 '<span class="state">waiting</span></div><div class="bar"><i></i></div></div>';
+  li.querySelector(".ico").textContent = icon(file);
   li.querySelector(".name").textContent = file.name;
   list.prepend(li);
   return li;
@@ -88,73 +259,127 @@ function setRow(li, pct, text) {
   li.querySelector(".bar > i").style.width = pct + "%";
   li.querySelector(".state").textContent = text;
 }
-function refresh() {
-  const done = totals.ok + totals.dup + totals.bad;
-  overall.style.display = totals.count ? "block" : "none";
-  overall.firstChild.style.width = (totals.bytes ? 100 * totals.sent / totals.bytes : 0) + "%";
-  if (done < totals.count) {
-    summary.textContent = `Sending ${done + 1} of ${totals.count}…`;
-  } else if (totals.count) {
-    const parts = [`✓ ${totals.ok} sent`];
-    if (totals.dup) parts.push(`${totals.dup} already there`);
-    if (totals.bad) parts.push(`${totals.bad} failed`);
-    summary.textContent = parts.join(" · ");
+function retire(li) {  // only the most recent finished rows stay on screen, so huge batches stay fast
+  doneRows.push(li);
+  while (doneRows.length > KEEP_DONE_ROWS) doneRows.shift().remove();
+}
+function bump(el) { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
+
+function render() {
+  if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); });
+}
+function draw() {
+  if (checking) return;
+  if (!stats.count) { setMode(""); return; }
+  const busy = !idle();
+  setMode(busy ? "busy" : "done");
+  pickText.textContent = busy ? "Add more photos" : "Send more photos";
+  const done = stats.ok + stats.dup + stats.bad;
+  const pct = stats.bytes ? Math.min(100, 100 * stats.sent / stats.bytes) : 100;
+  fill.style.width = pct + "%";
+  rider.style.left = `calc((100% - 34px) * ${pct / 100})`;
+  pctEl.textContent = Math.floor(pct) + "%";
+
+  for (const k of ["ok", "dup", "bad"]) {
+    if (stats[k] !== shown[k]) {
+      if (k === "ok" && shown.ok >= 0 && stats.ok > shown.ok) { bump(goal); goal.classList.add("gulp"); setTimeout(() => goal.classList.remove("gulp"), 360); }
+      shown[k] = stats[k];
+      chips[k].querySelector("span").textContent = num(stats[k]);
+      bump(chips[k]);
+    }
+    chips[k].hidden = k === "ok" ? !stats.ok && stats.dup > 0 : !stats[k];
+  }
+  retryBtn.style.display = !busy && failed.length ? "block" : "none";
+
+  if (busy) {
+    summary.textContent = `Sending ${num(done)} / ${num(stats.count)}`;
+    let text = `${fmt(stats.sent)} of ${fmt(stats.bytes)}`;
+    const secs = (performance.now() - stats.started) / 1000, rate = stats.up / secs;
+    if (secs > 4 && rate > 0) {
+      const left = (stats.bytes - stats.sent) / rate;
+      text += left < 60 ? " · under a minute left" : ` · about ${Math.round(left / 60)} min left`;
+    }
+    detail.textContent = text;
+  } else {
+    const allThere = !stats.ok && !stats.bad;
+    summary.textContent = stats.bad ? "Almost there!" : allThere ? "Done! Already all there 👌" : "Done! 🎉";
+    detail.textContent = stats.bad ? "Some didn't make it. Tap Retry failed."
+      : allThere ? "Your PC already had every one of these."
+      : `${fmt(stats.up)} landed safely on your PC` + (stats.dup ? ` · ${num(stats.dup)} were already there` : "");
+    if (!celebrated) { celebrated = true; if (!stats.bad) confetti(); }
   }
 }
 
-async function keepAwake() {
-  try { return await navigator.wakeLock?.request("screen"); } catch { return null; }
-}
-
-async function run(jobs, isRetry = false) {
-  if (active === 0 && !isRetry) totals = { bytes: 0, sent: 0, ok: 0, dup: 0, bad: 0, count: 0 };
-  if (!isRetry) { totals.count += jobs.length; jobs.forEach(j => totals.bytes += j.file.size); }
-  else { jobs.forEach(j => totals.sent -= j.file.size); }
-  active++;
-  refresh();
-  const lock = await keepAwake();
-  let next = 0;
-  const worker = async () => { while (next < jobs.length) await send(jobs[next++]); };
-  await Promise.all([worker(), worker()]);
-  active--;
-  try { await lock?.release(); } catch {}
-  if (failed.length && active === 0) retryBtn.style.display = "block";
-  refresh();
-}
-
 function send(job) {
-  const { file, li } = job;
+  const { file } = job;
+  if (!job.li) job.li = addRow(file);
+  job.li.className = "";
   return new Promise(resolve => {
     let counted = 0;
     const xhr = new XMLHttpRequest();
-    const qs = new URLSearchParams({ k: key, name: file.name, mtime: String(file.lastModified || 0) });
-    xhr.open("POST", "/upload?" + qs);
+    xhr.open("POST", "/upload?" + new URLSearchParams({ k: key, name: file.name, mtime: String(file.lastModified || 0) }));
     xhr.upload.onprogress = e => {
       if (!e.lengthComputable) return;
-      totals.sent += e.loaded - counted; counted = e.loaded;
-      setRow(li, Math.round(100 * e.loaded / e.total), Math.round(100 * e.loaded / e.total) + "%");
-      refresh();
+      stats.sent += e.loaded - counted; stats.up += e.loaded - counted; counted = e.loaded;
+      const pct = Math.round(100 * e.loaded / e.total);
+      setRow(job.li, pct, pct + "%");
+      render();
     };
-    const fail = msg => {
-      totals.sent += file.size - counted;
-      totals.bad++; failed.push(job);
-      li.className = "bad"; setRow(li, 100, msg);
-      refresh(); resolve();
+    const finish = (text, isDup) => {
+      stats.sent += file.size - counted;
+      isDup ? stats.dup++ : stats.ok++;
+      job.li.className = "ok"; job.li.querySelector(".ico").textContent = isDup ? "↺" : "✅";
+      setRow(job.li, 100, text);
+      retire(job.li); render(); resolve();
+    };
+    const fail = (msg, retryable) => {
+      stats.sent -= counted; stats.up -= counted;
+      if (retryable && ++job.tries < MAX_TRIES) {  // Wi-Fi hiccup: wait a little and try again
+        setRow(job.li, 0, `retrying (${job.tries})…`);
+        render();
+        setTimeout(() => { queue.unshift(job); resolve(); }, 1500 * job.tries);
+        return;
+      }
+      stats.sent += file.size; stats.bad++; failed.push(job);
+      job.li.className = "bad"; job.li.querySelector(".ico").textContent = "⚠️";
+      setRow(job.li, 100, msg);
+      render(); resolve();
     };
     xhr.onload = () => {
       let res = {};
       try { res = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status !== 200) return fail(res.error || "failed (" + xhr.status + ")");
-      totals.sent += file.size - counted;
-      if (res.status === "duplicate") { totals.dup++; li.className = "ok"; setRow(li, 100, "already there"); }
-      else { totals.ok++; li.className = "ok"; setRow(li, 100, "✓ " + fmt(file.size)); }
-      refresh(); resolve();
+      if (xhr.status === 200) return finish(res.status === "duplicate" ? "already on PC" : "✓ " + fmt(file.size), res.status === "duplicate");
+      fail(res.error || "failed (" + xhr.status + ")", xhr.status >= 500 && xhr.status !== 507);
     };
-    xhr.onerror = () => fail("connection lost");
-    xhr.ontimeout = () => fail("timed out");
-    setRow(li, 0, "0%");
+    xhr.onerror = () => fail("connection lost", true);
+    xhr.ontimeout = () => fail("timed out", true);
+    setRow(job.li, 0, "0%");
     xhr.send(file);
   });
+}
+
+// A little celebration when a batch finishes.
+function confetti() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const cv = $("confetti"), ctx = cv.getContext("2d"), dpr = devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.scale(dpr, dpr);
+  const colors = ["#F59E0B", "#EA580C", "#16A34A", "#3B82F6", "#EC4899", "#A855F7"];
+  const bits = Array.from({ length: 140 }, () => ({
+    x: innerWidth / 2 + (Math.random() - .5) * 80, y: innerHeight * .35,
+    vx: (Math.random() - .5) * 14, vy: -Math.random() * 14 - 4, r: Math.random() * Math.PI, vr: (Math.random() - .5) * .4,
+    w: 6 + Math.random() * 6, h: 4 + Math.random() * 6, c: colors[Math.floor(Math.random() * colors.length)],
+  }));
+  const t0 = performance.now();
+  (function step(now) {
+    const t = (now - t0) / 1000;
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    ctx.globalAlpha = Math.max(0, 1 - Math.max(0, t - 1.6) / .8);
+    for (const b of bits) {
+      b.vy += .45; b.vx *= .99; b.x += b.vx; b.y += b.vy; b.r += b.vr;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.fillStyle = b.c; ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); ctx.restore();
+    }
+    if (t < 2.4) requestAnimationFrame(step); else ctx.clearRect(0, 0, innerWidth, innerHeight);
+  })(t0);
 }
 </script>
 </body>

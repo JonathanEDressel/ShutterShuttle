@@ -41,7 +41,8 @@ W, H = 720, 440                 # window size in logical (96-dpi) pixels
 FOLDER = (500, 150)             # folder icon centre
 FLIGHT_FROM = (284, 226)        # right edge of the QR card
 FLIGHT_VIA = (392, 30)          # arc control point
-FEED_Y = (304, 326, 348)        # three lines of recent arrivals
+STATUS_Y = 300                  # live status line (waiting / receiving / total)
+FEED_Y = (324, 346, 368)        # three lines of recent arrivals
 
 
 # ---- small helpers -------------------------------------------------------------------------
@@ -123,6 +124,11 @@ class App:
         self.ids = itertools.count()
         self.t0 = time.perf_counter()
         self.flights = 0
+        self.last_flight = 0.0
+        self.last_confetti = 0.0
+        self.active: dict[int, list] = {}   # upload id -> [name, size, received]
+        self.total_bytes = 0
+        self.heart_size = 0
         self.ants = 0
         self.count = 0
         self.feed: list[int] = []
@@ -240,8 +246,8 @@ class App:
 
         # Counter + feed
         self.counter = c.create_text(p(fx), p(246), text="0", font=(FONT, 34, "bold"), fill=INK)
-        self.counter_label = c.create_text(p(fx), p(276), text="photos landed", font=(FONT, 10), fill=MUTED)
-        self.waiting = c.create_text(p(fx), p(FEED_Y[0]), text="", font=(FONT, 10), fill=MUTED)
+        self.counter_label = c.create_text(p(fx), p(276), text="files landed", font=(FONT, 10), fill=MUTED)
+        self.status = c.create_text(p(fx), p(STATUS_Y), text="", font=(FONT, 10), fill=MUTED)
 
         # Destination pill
         self._rr(316, 380, 700, 416, 18, fill=CREAM, outline="")
@@ -308,18 +314,21 @@ class App:
         c.itemconfigure(self.ping_ring, outline=mix(OK, CARD, phase))
         c.coords(self.ping_dot, p(px - 3.5), p(py - 3.5), p(px + 3.5), p(py + 3.5))
 
-        if self.flights:                                                      # marching flight path
+        if self.flights or self.active:                                       # marching flight path
             self.ants = (self.ants - 1) % 10
             c.itemconfigure(self.path, dashoffset=self.ants, fill=ACCENT)
         else:
             c.itemconfigure(self.path, fill="#EBCB98")
 
-        if self.waiting:
-            c.itemconfigure(self.waiting, text="Waiting for your phone" + "." * (int(t * 2) % 4))
+        if not (self.count or self.active or self.feed):
+            c.itemconfigure(self.status, text="Waiting for your phone" + "." * (int(t * 2) % 4))
 
         beat = (t % 6.0) / 0.9                                                # heart: lub-dub every 6 s
         pulse = math.sin(math.pi * beat * 2) if beat < 1 else 0
-        c.itemconfigure(self.heart, font=(FONT, 13 + round(4 * max(0.0, pulse))))
+        size = 13 + round(4 * max(0.0, pulse))
+        if size != self.heart_size:
+            self.heart_size = size
+            c.itemconfigure(self.heart, font=(FONT, size))
 
         for tw in self.tweens[:]:
             start, duration, step, done, ease = tw
@@ -337,8 +346,10 @@ class App:
 
     # ---- animations ------------------------------------------------------------------------
     def _launch_flight(self) -> None:
-        if self.flights >= 6:
+        now = time.perf_counter()
+        if self.flights >= 6 or now - self.last_flight < 0.2:   # keep it lively, not chaotic
             return
+        self.last_flight = now
         self.flights += 1
         c, p = self.c, self.p
         tag = f"fly{next(self.ids)}"
@@ -410,17 +421,14 @@ class App:
         self.animate(duration, step, lambda: [c.delete(b[0]) for b in bits], linear)
 
     def _pop_counter(self) -> None:
-        self.c.itemconfigure(self.counter, text=str(self.count))
-        self.c.itemconfigure(self.counter_label, text="photo landed" if self.count == 1 else "photos landed")
+        self.c.itemconfigure(self.counter, text=f"{self.count:,}")
+        self.c.itemconfigure(self.counter_label, text="file landed" if self.count == 1 else "files landed")
         self.animate(0.4, lambda q: self.c.itemconfigure(
             self.counter, font=(FONT, 34 + round(14 * math.sin(math.pi * q)), "bold"),
             fill=mix(INK, DEEP, math.sin(math.pi * q))), ease=linear)
 
     def _add_feed(self, text: str, color: str, path: str | None = None) -> None:
         c, p = self.c, self.p
-        if self.waiting:
-            c.delete(self.waiting)
-            self.waiting = None
         fx = FOLDER[0]
         # Older lines slide down a slot; the oldest drops off.
         for i, item in enumerate(list(self.feed)):
@@ -586,27 +594,73 @@ class App:
 
     # ---- events from the server ------------------------------------------------------------
     def _poll(self) -> None:
+        batch: list[dict] = []
         try:
-            while True:
-                self._handle(self.events.get_nowait())
+            while len(batch) < 5000:
+                batch.append(self.events.get_nowait())
         except queue.Empty:
             pass
+        if batch:
+            self._handle_batch(batch)
         self.root.after(100, self._poll)
 
-    def _handle(self, ev: dict) -> None:
-        kind, name = ev["type"], ev.get("name", "")
-        if kind == "receiving":
+    def _handle_batch(self, batch: list[dict]) -> None:
+        """Apply a burst of server events at once, so hundreds of quick photos don't swamp the animations."""
+        feed: list[tuple[str, str, str | None]] = []
+        new_flights = landed = 0
+        errors = False
+        for ev in batch:
+            kind, uid, name = ev["type"], ev.get("id"), ev.get("name", "")
+            if kind == "receiving":
+                self.active[uid] = [name, ev.get("size", 0), 0]
+                new_flights += 1
+            elif kind == "progress":
+                if uid in self.active:
+                    self.active[uid][2] = ev.get("received", 0)
+            elif kind == "skipped":
+                feed.append((f"↺  {ev.get('count', 0):,} already here, skipped", MUTED, None))
+            else:
+                self.active.pop(uid, None)
+                if kind == "saved":
+                    landed += 1
+                    self.total_bytes += ev.get("size", 0)
+                    feed.append((f"✓  {name}  ·  {human_size(ev.get('size', 0))}", INK, ev.get("path")))
+                elif kind == "duplicate":
+                    feed.append((f"↺  {name} is already here", MUTED, ev.get("path")))
+                elif kind == "error":
+                    errors = True
+                    feed.append((f"✗  {name}: {ev.get('message', 'failed')}", BAD, None))
+
+        if new_flights:
             self._launch_flight()
-        elif kind == "saved":
-            self.count += 1
+        if landed:
+            self.count += landed
             self._pop_counter()
-            self._confetti(FOLDER[0], FOLDER[1] - 40)
-            self._add_feed(f"✓  {name}  ·  {human_size(ev.get('size', 0))}", INK, ev.get("path"))
-        elif kind == "duplicate":
-            self._add_feed(f"↺  {name} is already here", MUTED, ev.get("path"))
-        elif kind == "error":
+            now = time.perf_counter()
+            if now - self.last_confetti > 0.8:
+                self.last_confetti = now
+                self._confetti(FOLDER[0], FOLDER[1] - 40, n=24 if landed == 1 else 34)
+        if errors:
             self._shake_folder()
-            self._add_feed(f"✗  {name}: {ev.get('message', 'failed')}", BAD)
+        for text, color, path in feed[-len(FEED_Y):]:
+            self._add_feed(text, color, path)
+        self._update_status()
+
+    def _update_status(self) -> None:
+        if self.active:
+            total = sum(a[1] for a in self.active.values())
+            got = sum(a[2] for a in self.active.values())
+            pct = int(100 * got / total) if total else 0
+            if len(self.active) == 1:
+                name, size, _ = next(iter(self.active.values()))
+                text = f"Receiving {shorten(name, 24)} ({human_size(size)}) · {pct}%"
+            else:
+                text = f"Receiving {len(self.active)} files · {human_size(got)} of {human_size(total)}"
+            self.c.itemconfigure(self.status, text=text, fill=DEEP)
+        elif self.count:
+            self.c.itemconfigure(self.status, text=f"{human_size(self.total_bytes)} landed this session", fill=MUTED)
+        else:
+            self.c.itemconfigure(self.status, text="", fill=MUTED)
 
     def _quit(self) -> None:
         self.server.stop()
