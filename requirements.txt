@@ -3,4 +3,5 @@ cryptography>=42
 pillow>=10
 pillow-heif>=0.16
 pystray>=0.19
+zeroconf>=0.130
 comtypes>=1.4; sys_platform == "win32"

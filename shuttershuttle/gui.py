@@ -8,6 +8,7 @@ import math
 import os
 import queue
 import random
+import secrets
 import socket
 import subprocess
 import sys
@@ -20,13 +21,14 @@ from tkinter import filedialog, messagebox
 
 import qrcode
 
-from . import config, history, i18n, media, support, theme, updater, winextras
+from . import __version__, config, history, i18n, media, support, theme, updater, winextras
 from .history import HistoryWindow
 from .i18n import _, plural
 from .server import ShuttleServer
 from .settings_panel import SettingsPanel
 from .tray import Tray
 from .update_dialog import UpdateDialog
+from .discovery import Announcer
 from .usb_import import ImportWindow, UsbImporter
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -214,8 +216,9 @@ class App:
         except Exception:  # noqa: BLE001
             log("HTTPS unavailable:\n" + traceback.format_exc())
 
-        if not self.cfg.get("token"):              # one link per PC, so phones don't need to rescan
-            self.cfg["token"] = ShuttleServer.new_token()
+        if not self.cfg.get("token") or not self.cfg.get("pc_id"):   # one link per PC, so phones don't need to rescan
+            self.cfg.setdefault("token", "") or self.cfg.update(token=ShuttleServer.new_token())
+            self.cfg.setdefault("pc_id", "") or self.cfg.update(pc_id=secrets.token_hex(8))
             config.save(self.cfg)
         self.server = ShuttleServer(folder, self.events.put, token=self.cfg["token"], settings=self.cfg)
         try:
@@ -224,6 +227,8 @@ class App:
             messagebox.showerror(config.APP_NAME, _("Couldn't start the receiver:\n{error}", error=exc))
             raise SystemExit(1)
 
+        self.announcer = Announcer(log)                   # so the phone app can find this PC on the Wi-Fi
+        self.announcer.start(self.server.port, self.cfg["pc_id"], self.addresses, __version__)
         self.usb = UsbImporter(self.server, lambda u: self.events.put({"type": "ui", "action": "usb", "update": u}))
         self.import_win: ImportWindow | None = None
         self._setup_window()
@@ -1254,6 +1259,7 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _install_update(self, path: str) -> None:
+        self.announcer.stop()
         self.server.stop()
         try:
             updater.install_and_restart(path)
@@ -1511,6 +1517,7 @@ class App:
             self.c.itemconfigure(self.status, text="", fill=MUTED)
 
     def _quit(self) -> None:
+        self.announcer.stop()
         self.server.stop()
         self.tray.stop()
         self.root.destroy()

@@ -9,5 +9,6 @@ if (-not (Test-Path .venv)) { python -m venv .venv }
     --hidden-import pystray._win32 `
     --collect-all pillow_heif `
     --collect-submodules comtypes `
+    --collect-all zeroconf `
     ShutterShuttle.pyw
 Write-Host "Built dist\ShutterShuttle.exe"

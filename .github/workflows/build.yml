@@ -43,7 +43,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name ShutterShuttle \
             --icon shuttershuttle/assets/logo-256.png \
             --add-data "shuttershuttle/assets:shuttershuttle/assets" \
-            --collect-all pillow_heif $extra \
+            --collect-all pillow_heif --collect-all zeroconf $extra \
             $([ "$RUNNER_OS" = "Linux" ] && echo --onefile) \
             ShutterShuttle.pyw
 

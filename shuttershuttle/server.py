@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import itertools
 import html
 import json
@@ -19,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import config, i18n, media
+from . import __version__, config, i18n, media
 from .phone_page import PHONE_PAGE
 
 CHUNK = 1024 * 1024
@@ -163,12 +164,24 @@ class _Handler(BaseHTTPRequestHandler):
             if action == "since":
                 return self._send(200, self.server.app.shortcut_since(dev).encode(), "text/plain")
             return self._send(404, b"Not found", "text/plain")
+        if url.path == "/hello":
+            return self._hello(qs)
         if url.path == "/manifest.webmanifest":
             return self._send(200, _MANIFEST, "application/manifest+json")
         if url.path in _PUBLIC_IMAGES:
             with open(os.path.join(_ASSETS, _PUBLIC_IMAGES[url.path]), "rb") as f:
                 return self._send(200, f.read(), "image/png")
         self._send(404, b"Not found", "text/plain")
+
+    def _hello(self, qs: dict) -> None:
+        """For the phone app: who is this PC? Answers a challenge with an HMAC of the access key, so the app can
+        check it's talking to the PC it was paired with before it sends the key (which it never has to announce)."""
+        app = self.server.app
+        nonce = qs.get("nonce", [""])[0][:128]
+        proof = hmac.new(app.token.encode(), b"shuttershuttle-hello:" + nonce.encode(), hashlib.sha256).hexdigest() \
+            if len(nonce) >= 16 else ""
+        self._send_json(200, {"app": "ShutterShuttle", "api": 1, "id": app.settings.get("pc_id", ""),
+                              "name": socket.gethostname(), "version": __version__, "proof": proof})
 
     def _serve_outgoing(self, item_id: str, download: bool, qs: dict | None = None) -> None:
         """Stream a file the PC shared. Supports Range requests (Safari needs them for videos)."""

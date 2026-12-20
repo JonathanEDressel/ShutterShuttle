@@ -48,6 +48,10 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 - **iPhone, without turning it on:** tap a photo, then tap and hold it and choose **Save to Photos**. **⬇ Download** and **Save all** save to the Files app instead.
 - **To stop sharing:** click the pink count badge on **Send to phone**. Nothing is deleted.
 
+### The phone app (automatic backup)
+
+**[ShutterShuttle for iPhone & Android](https://github.com/JonathanEDressel/ShutterShuttle-Mobile)** does everything the phone page does, plus **automatic backup**: once it's paired, new photos go to your PC by themselves whenever the phone is on the same Wi-Fi. Open the app, tap **Scan the QR code**, and point it at this window. It finds your PC again by itself if its address changes (the PC announces itself on the local network). Needs ShutterShuttle 0.9.0 or newer on the PC.
+
 ### Moving a whole camera roll (thousands of photos)
 
 **Over a USB cable (iPhone or Android):** right-click the window → **Import from phone (USB)…** (or click **🔌 USB import** above the gallery). Plug in the phone and unlock it; on an iPhone tap **Trust**, on Android pick **File transfer** in the USB notification. Click **Import everything**. Every photo and video in the phone's camera roll (its `DCIM` folder) is copied to your photos folder, through the same duplicate check, date folders and HEIC to JPG as Wi-Fi transfers. Nothing on the phone changes. Run it again any time: only new photos are copied, and if the phone locks or the cable slips, it carries on where it left off. Cameras and memory cards with a `DCIM` folder work too. On an iPhone, **Settings → Photos → Transfer to Mac or PC → Keep Originals** makes it faster.
@@ -88,7 +92,7 @@ iPhones can't send files to Windows or Linux PCs over Bluetooth. iOS has no Blue
 
 ## Security
 
-- The app only listens on your local network.
+- The app only listens on your local network. It also announces itself there (Bonjour/mDNS) with its id, name and version, never the key, so the phone app can find it.
 - A random key is built into the QR code and kept between launches, so your phone's bookmark keeps working. Requests without that key are rejected, so another device on the network can't send you files, or see what you're sharing, unless it has scanned your code. **Settings → New link** makes a fresh key and disconnects every phone.
 - The iPhone Shortcut link contains the same key (plus the phone's own id), so **New link** turns it off too.
 - USB import only reads from the phone; it never changes or deletes anything on it.
@@ -129,6 +133,7 @@ To redraw the logo after changing its design: `python tools/make_logo.py`.
 | File | What it does |
 | --- | --- |
 | `shuttershuttle/server.py` | Small built-in HTTP server. Streams each upload to disk, checks for duplicates by SHA-256, avoids overwriting files that share a name, and serves the files you share with the phone (with Range support for videos) |
+| `shuttershuttle/discovery.py` | Announces the PC on the local network (Bonjour/mDNS `_shuttershuttle._tcp`, with only its id, name and version) so the phone app can find it. The app checks it's the right PC with `/hello`, a challenge answered with an HMAC of the access key, before it sends the key |
 | `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, up to 6 uploads at a time (3 big videos at most) with automatic retry, a short list of recent files so huge batches stay fast, the **From your PC** grid, and confetti |
 | `shuttershuttle/gui.py` | The animated Tkinter window. The QR code, gallery and every animation are drawn on one canvas |
 | `shuttershuttle/update_dialog.py` | The animated "a fresh version is here" dialog with its progress bar and confetti |
