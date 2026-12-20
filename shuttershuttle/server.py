@@ -12,6 +12,7 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,6 +60,20 @@ class _HTTPServer(ThreadingHTTPServer):
     allow_reuse_port = False
     daemon_threads = True
     app: "ShuttleServer"
+    ssl_context: ssl.SSLContext | None = None
+
+    def process_request_thread(self, request, client_address):
+        """Plain HTTP and HTTPS share one port: a TLS handshake always starts with byte 0x16."""
+        if self.ssl_context is not None:
+            try:
+                request.settimeout(15)
+                if request.recv(1, socket.MSG_PEEK) == b"\x16":
+                    request = self.ssl_context.wrap_socket(request, server_side=True)
+            except (OSError, ssl.SSLError):
+                # e.g. the phone hasn't accepted our certificate yet and hung up mid-handshake
+                self.shutdown_request(request)
+                return
+        super().process_request_thread(request, client_address)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -97,7 +112,8 @@ class _Handler(BaseHTTPRequestHandler):
                     "<h2>This link has expired</h2><p>Scan the QR code in ShutterShuttle on your computer again.</p>"
                 )
                 return self._send(403, body.encode(), "text/html; charset=utf-8")
-            page = PHONE_PAGE.replace("{{PC_NAME}}", html.escape(socket.gethostname()))
+            page = (PHONE_PAGE.replace("{{PC_NAME}}", html.escape(socket.gethostname()))
+                    .replace("{{TLS}}", "1" if self.server.ssl_context else "0"))
             return self._send(200, page.encode(), "text/html; charset=utf-8")
         if url.path == "/outbox":
             if not self._authorized(qs):
@@ -172,7 +188,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         qs = parse_qs(url.query)
-        if url.path not in ("/upload", "/check"):
+        if url.path not in ("/upload", "/check", "/saved"):
             return self._send(404, b"Not found", "text/plain")
         if not self._authorized(qs):
             return self._send_json(403, {"error": "Expired link. Scan the QR code again."})
@@ -182,6 +198,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send_json(411, {"error": "Content-Length required"})
         if url.path == "/check":
             return self._check(length)
+        if url.path == "/saved":
+            return self._saved(length)
         return self._upload(qs, length)
 
     def _check(self, length: int) -> None:
@@ -197,6 +215,21 @@ class _Handler(BaseHTTPRequestHandler):
         if have:
             self.server.app.emit("skipped", count=len(have))
         self._send_json(200, {"have": have})
+
+    def _saved(self, length: int) -> None:
+        """The phone saved shared files (to Photos, via the share sheet): let the PC show it."""
+        if length > 64 * 1024:
+            return self._send_json(413, {"error": "too big"})
+        try:
+            ids = [str(i) for i in json.loads(self.rfile.read(length))["ids"]]
+        except (ValueError, KeyError, TypeError):
+            return self._send_json(400, {"error": "bad request"})
+        app = self.server.app
+        for item_id in ids:
+            item = app.outbox.get(item_id)
+            if item:
+                app.emit("sent", name=item["name"], size=item["size"])
+        self._send_json(200, {"ok": True})
 
     def _upload(self, qs: dict, remaining: int) -> None:
         app = self.server.app
@@ -273,7 +306,7 @@ class ShuttleServer:
         self.outbox: dict[str, dict] = {}   # files the PC is sharing with the phone, by random id
         self._httpd: _HTTPServer | None = None
 
-    def start(self, preferred_port: int = 8765) -> int:
+    def start(self, preferred_port: int = 8765, ssl_context: ssl.SSLContext | None = None) -> int:
         last_error: OSError | None = None
         for port in (preferred_port, preferred_port + 1, preferred_port + 2, 0):
             try:
@@ -284,8 +317,13 @@ class ShuttleServer:
         else:
             raise last_error or OSError("could not start server")
         self._httpd.app = self
+        self._httpd.ssl_context = ssl_context
         threading.Thread(target=self._httpd.serve_forever, name="shuttle-http", daemon=True).start()
         return self.port
+
+    @property
+    def secure(self) -> bool:
+        return bool(self._httpd and self._httpd.ssl_context)
 
     @property
     def port(self) -> int:

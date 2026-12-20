@@ -29,9 +29,18 @@ ShutterShuttle is a small, free, open-source desktop app. Open it, scan the QR c
 4. Tap **Choose photos & videos**, select some, and tap **Add**. Keep the page open, with the screen on, until everything shows ✓.
 
 **To send files to your phone:** click **Send to phone** on the PC and pick the files. With the page open on the phone, they appear under **From your PC** within a few seconds.
-- **Photos:** tap one, then tap and hold it and choose **Save to Photos**.
-- **Downloads:** **⬇ Download** and **Save all** save to the Files app (Downloads). From there, select files and tap **Share → Save** to move them into Photos.
+- **One-tap Save to Photos:** tap **Turn on** on the phone page once (see below). After that, tap a photo → **Save to Photos**, or **Save all**, then choose **Save Image** / **Save Video** in the share sheet. Save all goes in batches of up to 20.
+- **Without turning it on:** tap a photo, then tap and hold it and choose **Save to Photos**. **⬇ Download** and **Save all** save to the Files app instead.
 - **To stop sharing:** click the pink count badge on **Send to phone**. Nothing is deleted.
+
+### The secure page (one-time setup)
+
+iPhone Safari only allows "Save to Photos" (and keeping the screen awake) on secure **https** pages. ShutterShuttle makes its own certificate for your PC, so the same address also works as `https://`. Because that certificate comes from your PC and not a public authority, the iPhone warns the first time:
+
+1. On the phone page, tap **Turn on** (or **Switch to the secure page** at the bottom), then **Continue**.
+2. Safari says **This Connection Is Not Private**. Tap **Show Details → visit this website → Visit Website**.
+
+That's it. Next time you scan the QR code, the page switches to the secure version by itself. If Safari shows the warning again, repeat step 2. **Use the basic page** at the bottom switches back.
 
 The phone and PC must be on the **same Wi-Fi network**. The first time you run it, Windows may ask whether to allow network access. Choose **Private networks** so the phone can reach it.
 
@@ -46,7 +55,8 @@ iPhones can't send files to Windows or Linux PCs over Bluetooth. iOS has no Blue
 - **Send to phone** only shares the exact files you pick, and only until you clear them or close the app.
 - The only internet request the app makes is a check, on launch, of this repo's latest release on GitHub. Nothing about you or your photos is sent.
 - Filenames are cleaned up so an upload can't write outside the folder you chose.
-- Traffic is plain HTTP on your LAN. That's fine at home, but avoid using it on untrusted public Wi-Fi.
+- The page works over plain HTTP or HTTPS on the same port. HTTPS uses a certificate made on your PC and kept in `%APPDATA%\ShutterShuttle\tls`. It names only this PC's addresses, can't be used to sign other certificates, and is replaced automatically if your PC's address changes or it nears expiry. Nothing is installed on the phone.
+- Plain HTTP traffic isn't encrypted. That's fine at home, but on untrusted public Wi-Fi use the secure page or don't use it at all.
 
 ## Run from source
 
@@ -73,6 +83,7 @@ To redraw the logo after changing its design: `pip install pillow` and then `pyt
 | `shuttershuttle/server.py` | Small built-in HTTP server. Streams each upload to disk, checks for duplicates by SHA-256, avoids overwriting files that share a name, and serves the files you share with the phone (with Range support for videos) |
 | `shuttershuttle/phone_page.py` | The mobile web page: photo picker, skipping files already on the PC, 3 uploads at a time with automatic retry, a short list of recent files so huge batches stay fast, the **From your PC** grid, and confetti |
 | `shuttershuttle/gui.py` | The animated Tkinter window. The QR code and every animation are drawn on one canvas |
+| `shuttershuttle/tls.py` | Makes and renews the PC's own HTTPS certificate, so iPhone Safari can offer Save to Photos |
 | `shuttershuttle/updater.py` | Asks GitHub for the latest release and, if you agree, downloads the new `.exe`, swaps it in and restarts |
 | `shuttershuttle/support.py` | Donation links shown in the app's Support panel |
 | `shuttershuttle/config.py` | Remembers your chosen folder (`%APPDATA%\ShutterShuttle\config.json`). Errors and crashes are logged next to it in `shuttershuttle.log` |

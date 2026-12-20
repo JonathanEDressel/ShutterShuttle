@@ -2,6 +2,7 @@
 
 Built for big batches: files the PC already has are skipped before uploading, only a short list of rows is
 kept on screen and dropped uploads retry on their own. Files the PC shares show up in a "From your PC" grid.
+On the secure (https) version of the page, iPhone Safari also allows "Save to Photos" and keeping the screen on.
 """
 
 PHONE_PAGE = r"""<!doctype html>
@@ -110,7 +111,7 @@ PHONE_PAGE = r"""<!doctype html>
   .inbox[hidden] { display:none; }
   @keyframes dropin { from { opacity:0; transform:translateY(-16px) scale(.96); } }
   .inhead { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .intitle { font-weight:800; font-size:17px; }
+  .intitle { font-weight:800; font-size:17px; white-space:nowrap; }
   .insub { color:var(--muted); font-size:13px; margin-top:2px; }
   .saveall { flex:none; border:0; border-radius:14px; padding:10px 14px; font-size:15px; font-weight:800; color:#1c1917;
              background:linear-gradient(180deg,#FBBF24,var(--accent)); box-shadow:0 4px 0 var(--accent-dark); }
@@ -139,6 +140,37 @@ PHONE_PAGE = r"""<!doctype html>
   .viewer .dl { background:linear-gradient(180deg,#FBBF24,var(--accent)); color:#1c1917; }
   .viewer .close { background:#3A3128; color:#fff; }
 
+  .saveall.ready { font-size:13.5px; padding:10px 11px; background:linear-gradient(180deg,#4ADE80,var(--ok)); box-shadow:0 4px 0 #15803D; color:#fff; animation:glow 1.4s ease-in-out infinite; }
+  .saveall:disabled { opacity:.75; }
+  @keyframes glow { 50% { transform:scale(1.05); } }
+  .cta { display:flex; align-items:center; gap:12px; margin-top:12px; padding:12px; border-radius:16px;
+         background:linear-gradient(120deg,#FFF7ED,#FDF2F8); border:1.5px dashed #F9A8D4; }
+  .cta[hidden] { display:none; }
+  .cta div { flex:1; font-size:13px; color:var(--muted); line-height:1.35; }
+  .cta b { display:block; color:var(--ink); font-size:14.5px; }
+  .cta button { flex:none; border:0; border-radius:12px; padding:9px 13px; font-weight:800; font-size:14px; color:#fff; background:var(--pink); }
+  .sheet { position:fixed; inset:0; z-index:6; background:rgba(17,12,6,.55); display:flex; align-items:flex-end; justify-content:center; animation:fade .2s ease; }
+  .sheet[hidden] { display:none; }
+  .sheet .card { width:100%; max-width:560px; background:var(--bg); border-radius:24px 24px 0 0; padding:22px 20px calc(22px + env(safe-area-inset-bottom));
+                 animation:rise .35s cubic-bezier(.2,1.2,.4,1); }
+  @keyframes rise { from { transform:translateY(100%); } }
+  .sheet .big { font-size:40px; text-align:center; animation:bob 3s ease-in-out infinite; }
+  .sheet h2 { margin:6px 0 8px; text-align:center; font-size:21px; }
+  .sheet p { margin:0 0 10px; font-size:14.5px; line-height:1.45; color:#4B5060; }
+  .sheet ol { margin:4px 0 12px; padding:0; list-style:none; counter-reset:step; }
+  .sheet li { counter-increment:step; display:flex; align-items:center; gap:10px; background:var(--card); border-radius:12px; padding:10px 12px;
+              margin-bottom:6px; font-size:15px; animation:slidein .3s ease both; }
+  .sheet li:nth-child(2) { animation-delay:.08s; } .sheet li:nth-child(3) { animation-delay:.16s; }
+  .sheet li::before { content:counter(step); width:24px; height:24px; flex:none; border-radius:50%; background:var(--accent); color:#1c1917;
+                      display:grid; place-items:center; font-weight:900; font-size:13px; }
+  .sheet .small { font-size:12.5px; color:var(--muted); text-align:center; }
+  .sheet .go { width:100%; border:0; border-radius:16px; padding:15px; font-size:17px; font-weight:800; color:#1c1917;
+               background:linear-gradient(180deg,#FBBF24,var(--accent)); box-shadow:0 5px 0 var(--accent-dark); }
+  .sheet .later { width:100%; border:0; background:none; color:var(--muted); font-size:15px; padding:12px; margin-top:4px; }
+  .mode { color:var(--muted); font-size:12.5px; text-align:center; margin-top:10px; }
+  .mode[hidden] { display:none; }
+  .mode a { color:var(--accent-dark); font-weight:700; text-decoration:none; }
+
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
   #confetti { position:fixed; inset:0; pointer-events:none; width:100%; height:100%; }
   @media (prefers-reduced-motion: reduce) { *, *::after { animation:none !important; transition:none !important; } }
@@ -159,7 +191,11 @@ PHONE_PAGE = r"""<!doctype html>
       <button class="saveall" id="saveAll">Save all</button>
     </div>
     <div class="grid" id="grid"></div>
-    <p class="intip">Tap a photo, then <b>tap and hold</b> it to <b>Save to Photos</b>.<br>Downloads go to the Files app.</p>
+    <p class="intip" id="inTip">Tap a photo, then <b>tap and hold</b> it to <b>Save to Photos</b>.<br>Downloads go to the Files app.</p>
+    <div class="cta" id="secureCta" hidden>
+      <div><b>✨ One-tap Save to Photos</b>Switch to the secure page. It's a one-time setup.</div>
+      <button id="ctaGo">Turn on</button>
+    </div>
   </section>
 
   <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
@@ -192,6 +228,19 @@ PHONE_PAGE = r"""<!doctype html>
 
   <p class="tip">Keep this page open and your screen on until it says <b>Done</b>.<br>
      It's safe to re-send everything; photos already on your PC are skipped.</p>
+  <p class="mode" id="modeLine" hidden></p>
+  <div class="sheet" id="sheet" hidden>
+    <div class="card">
+      <div class="big">🔒</div>
+      <h2>Switch to the secure page</h2>
+      <p>Next, your iPhone will say <b>“This Connection Is Not Private”</b>. That's expected: the lock was made by your own PC, not a
+         big company, so Safari doesn't recognise it. Everything stays encrypted and on your Wi-Fi.</p>
+      <ol><li><span>Tap <b>Show Details</b></span></li><li><span>Tap <b>visit this website</b></span></li><li><span>Tap <b>Visit Website</b> to confirm</span></li></ol>
+      <p class="small">You only do this once. After that, this page opens securely by itself.</p>
+      <button class="go" id="sheetGo">Continue</button>
+      <button class="later" id="sheetLater">Not now</button>
+    </div>
+  </div>
   <div class="viewer" id="viewer" hidden>
     <div class="vname" id="vName"></div>
     <div id="vMedia"></div>
@@ -201,7 +250,21 @@ PHONE_PAGE = r"""<!doctype html>
   <canvas id="confetti"></canvas>
 
 <script>
-const key = new URLSearchParams(location.search).get("k") || "";
+const params = new URLSearchParams(location.search), key = params.get("k") || "";
+// ---- secure (https) mode: needed for "Save to Photos" and keeping the screen on ----
+const TLS = "{{TLS}}" === "1";                                   // the PC can serve this page over https
+const SECURE = location.protocol === "https:" && window.isSecureContext;
+const CAN_SHARE = SECURE && !!navigator.canShare && (() => {
+  try { return navigator.canShare({ files: [new File(["x"], "x.jpg", { type: "image/jpeg" })] }); } catch { return false; }
+})();
+const store = (area, k, v) => { try { return v === undefined ? area.getItem(k) : v === null ? area.removeItem(k) : area.setItem(k, v); } catch { return null; } };
+const pageUrl = (scheme, basic) => { const u = new URL(location.href); u.protocol = scheme; u.searchParams.delete("basic"); if (basic) u.searchParams.set("basic", "1"); return u.href; };
+function goSecure() { store(localStorage, "ssSecure", "1"); store(sessionStorage, "ssTried", "1"); location.href = pageUrl("https:"); }
+if (TLS && location.protocol === "http:") {
+  if (params.get("basic") === "1") store(localStorage, "ssSecure", null);
+  // Chose secure before on this phone? Go straight there (once per visit, so "Go Back" can't loop).
+  else if (store(localStorage, "ssSecure") === "1" && !store(sessionStorage, "ssTried")) { store(sessionStorage, "ssTried", "1"); location.replace(pageUrl("https:")); }
+}
 const CONCURRENCY = 3, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
 const $ = id => document.getElementById(id);
 const input = $("files"), list = $("list"), summary = $("summary"), detail = $("detail"), pctEl = $("pct"),
@@ -461,6 +524,33 @@ function addTile(it, i) {
 }
 
 function markSaved(it) { saved.add(it.id); tiles.get(it.id)?.classList.add("saved"); }
+
+// Files fetched into memory so the share sheet can open instantly on the next tap (iOS needs a fresh tap).
+const fileCache = new Map(), fetching = new Map();
+function getFile(it, onProgress) {
+  if (fileCache.has(it.id)) return Promise.resolve(fileCache.get(it.id));
+  if (fetching.has(it.id)) return fetching.get(it.id);
+  const job = new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", fileUrl(it)); xhr.responseType = "blob";
+    xhr.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    xhr.onload = () => xhr.status === 200 ? resolve(new File([xhr.response], it.name, { type: it.type })) : reject(new Error("HTTP " + xhr.status));
+    xhr.onerror = () => reject(new Error("connection lost"));
+    xhr.send();
+  }).then(f => { fileCache.set(it.id, f); fetching.delete(it.id); return f; },
+          e => { fetching.delete(it.id); throw e; });
+  fetching.set(it.id, job);
+  return job;
+}
+// Hand files to the iOS share sheet ("Save Image" / "Save Video" puts them in Photos).
+async function shareToPhotos(items) {
+  const list = items.map(it => fileCache.get(it.id));
+  if (!navigator.canShare({ files: list })) throw new Error("This phone can't share these files");
+  await navigator.share({ files: list });
+  items.forEach(it => { markSaved(it); fileCache.delete(it.id); });
+  fetch("/saved?k=" + encodeURIComponent(key), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: items.map(it => it.id) }) }).catch(() => {});
+}
 function download(it) {
   const a = document.createElement("a");
   a.href = fileUrl(it, true); a.download = it.name;
@@ -477,27 +567,102 @@ function openViewer(it) {
   m.className = "media";
   if (kind === "video") { m.controls = true; m.playsInline = true; }
   if (kind !== "file") { m.src = fileUrl(it); vMedia.append(m); }
-  $("vHint").textContent = kind === "image" ? "Tap and hold the photo → Save to Photos"
-    : kind === "video" ? "Download it, then in Files tap Share → Save Video" : fmt(it.size);
+  const dl = $("vDl");
+  if (CAN_SHARE) {
+    const what = kind === "video" ? "Save Video" : kind === "image" ? "Save Image" : "Save to Files";
+    $("vHint").textContent = `Tap Save, then choose “${what}”`;
+    dl.textContent = "Getting…"; dl.disabled = true;
+    getFile(it, f => { if (viewing === it) dl.textContent = `Getting… ${Math.round(f * 100)}%`; })
+      .then(() => { if (viewing === it) { dl.disabled = false; dl.textContent = kind === "file" ? "Save" : "Save to Photos"; } },
+            () => { if (viewing === it) { dl.disabled = false; dl.textContent = "⬇ Download"; } });
+  } else {
+    $("vHint").textContent = kind === "image" ? "Tap and hold the photo → Save to Photos"
+      : kind === "video" ? "Download it, then in Files tap Share → Save Video" : fmt(it.size);
+    dl.textContent = "⬇ Download"; dl.disabled = false;
+  }
   viewer.hidden = false;
 }
 function closeViewer() { viewer.hidden = true; vMedia.innerHTML = ""; viewing = null; }
 $("vClose").onclick = closeViewer;
 viewer.addEventListener("click", e => { if (e.target === viewer) closeViewer(); });
-$("vDl").onclick = () => viewing && download(viewing);
+$("vDl").onclick = async () => {
+  const it = viewing;
+  if (!it) return;
+  if (!CAN_SHARE || !fileCache.has(it.id)) return download(it);
+  try { await shareToPhotos([it]); if (viewing === it) { $("vDl").textContent = "Saved ✓"; setTimeout(closeViewer, 700); } }
+  catch (e) { if (e.name !== "AbortError") download(it); }
+};
 
-$("saveAll").onclick = async () => {
-  const btn = $("saveAll"), todo = outItems.slice();
-  btn.disabled = true;
+// Save all. Basic page: one download after another. Secure page: fetch a batch, then one tap saves the batch to Photos.
+const BATCH_FILES = 20, BATCH_BYTES = 400 * 1048576;
+let readyBatch = null;
+const saveAllBtn = $("saveAll");
+const unsaved = () => outItems.filter(it => !saved.has(it.id));
+function resetSaveAll(text) {
+  saveAllBtn.classList.remove("ready"); saveAllBtn.disabled = false; saveAllBtn.textContent = text;
+}
+saveAllBtn.onclick = async () => {
+  if (!CAN_SHARE) return downloadAll();
+  if (readyBatch) {                                   // second tap: open the share sheet
+    const batch = readyBatch;
+    try { await shareToPhotos(batch); }
+    catch (e) {
+      if (e.name === "AbortError") return;            // they closed the sheet; the batch stays ready
+      readyBatch = null; resetSaveAll("Save all"); batch.forEach(download); return;
+    }
+    readyBatch = null;
+    const left = unsaved().length;
+    if (left) return resetSaveAll(`Get next ${Math.min(left, BATCH_FILES)}`);
+    resetSaveAll("All saved ✓"); confetti(); setTimeout(() => resetSaveAll("Save all"), 2500);
+    return;
+  }
+  const batch = [];                                   // first tap: fetch the next batch
+  let bytes = 0;
+  for (const it of unsaved()) {
+    if (batch.length && (batch.length >= BATCH_FILES || bytes + it.size > BATCH_BYTES)) break;
+    batch.push(it); bytes += it.size;
+  }
+  if (!batch.length) return resetSaveAll("All saved ✓");
+  saveAllBtn.disabled = true;
+  try {
+    for (let i = 0; i < batch.length; i++) {
+      saveAllBtn.textContent = `Getting ${i + 1}/${batch.length}…`;
+      await getFile(batch[i]);
+    }
+  } catch { return resetSaveAll("Try again"); }
+  readyBatch = batch;
+  saveAllBtn.disabled = false; saveAllBtn.classList.add("ready");
+  saveAllBtn.textContent = `Save ${batch.length} to Photos`;
+};
+async function downloadAll() {
+  const todo = outItems.slice();
+  saveAllBtn.disabled = true;
   for (let i = 0; i < todo.length; i++) {
-    btn.textContent = `Saving ${i + 1}/${todo.length}`;
+    saveAllBtn.textContent = `Saving ${i + 1}/${todo.length}`;
     download(todo[i]);
     await new Promise(r => setTimeout(r, 900));   // one at a time, so the browser doesn't drop any
   }
-  btn.textContent = "Saved ✓"; btn.disabled = false;
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) confetti();
-  setTimeout(() => { btn.textContent = "Save all"; }, 2500);
-};
+  resetSaveAll("Saved ✓"); confetti();
+  setTimeout(() => resetSaveAll("Save all"), 2500);
+}
+
+// Which mode are we in? Show the right hints and the way to switch.
+const modeLine = $("modeLine"), sheet = $("sheet");
+if (CAN_SHARE) $("inTip").innerHTML = "Tap a photo → <b>Save to Photos</b>, or tap <b>Save all</b>.";
+if (TLS && location.protocol === "http:") {
+  $("secureCta").hidden = false;
+  modeLine.hidden = false;
+  modeLine.innerHTML = '<a href="#" id="toSecure">🔒 Switch to the secure page</a> to save straight to Photos';
+  const ask = e => { e?.preventDefault(); sheet.hidden = false; };
+  $("ctaGo").onclick = ask; $("toSecure").onclick = ask;
+  $("sheetGo").onclick = goSecure;
+  $("sheetLater").onclick = () => { sheet.hidden = true; };
+  sheet.addEventListener("click", e => { if (e.target === sheet) sheet.hidden = true; });
+} else if (location.protocol === "https:") {
+  modeLine.hidden = false;
+  modeLine.innerHTML = '🔒 Secure page · <a id="toBasic">use the basic page</a>';
+  $("toBasic").href = pageUrl("http:", true);
+}
 pollOutbox();
 
 // A little celebration when a batch finishes.

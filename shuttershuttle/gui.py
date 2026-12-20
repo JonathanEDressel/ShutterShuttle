@@ -172,15 +172,21 @@ class App:
             os.makedirs(folder, exist_ok=True)
         self.cfg["folder"] = folder
 
+        self.addresses = lan_addresses()
+        self.addr_index = 0
+        self.ssl_context = None
+        try:   # HTTPS lets the iPhone "Save to Photos"; without it everything else still works
+            from . import tls
+            self.ssl_context = tls.server_context(self.addresses)
+        except Exception:  # noqa: BLE001
+            log("HTTPS unavailable:\n" + traceback.format_exc())
+
         self.server = ShuttleServer(folder, self.events.put)
         try:
-            self.server.start(int(self.cfg.get("port", 8765)))
+            self.server.start(int(self.cfg.get("port", 8765)), ssl_context=self.ssl_context)
         except OSError as exc:
             messagebox.showerror(config.APP_NAME, f"Couldn't start the receiver:\n{exc}")
             raise SystemExit(1)
-
-        self.addresses = lan_addresses()
-        self.addr_index = 0
 
         self._setup_window()
         self._draw_scene()
@@ -735,7 +741,7 @@ class App:
             updater.install_and_restart(path)
         except Exception as exc:  # noqa: BLE001
             log("update install failed:\n" + traceback.format_exc())
-            self.server.start(self.server.port)
+            self.server.start(self.server.port, ssl_context=self.ssl_context)
             self._update_failed(str(exc))
             return
         self.root.destroy()
