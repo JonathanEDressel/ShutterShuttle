@@ -387,7 +387,7 @@ class App:
         self._rr(28, 101, 288, 421, 22, fill=CARD_SHADOW, outline="")
         self._rr(24, 96, 284, 416, 22, fill=CARD, outline=CARD_EDGE, width=p(2))
         self._rr(40, 112, 268, 340, 12, fill=QR_BG, outline="", tags="qr")
-        scan = c.create_text(p(154), p(360), text=_("Scan with your iPhone camera"), font=(FONT, 11, "bold"), fill=INK)
+        scan = c.create_text(p(154), p(360), text=_("Scan with your phone's camera"), font=(FONT, 11, "bold"), fill=INK)
         self._fit(scan, 244, 11)
         self.subcaption = c.create_text(p(164), p(386), font=(FONT, 9), fill=MUTED, tags="net")
         self.ping_ring = c.create_oval(0, 0, 0, 0, outline=OK, width=p(1.5))
@@ -694,7 +694,7 @@ class App:
         state = {"y": 12.0}
         c.move(tag, 0, p(12))
         self.animate(0.25, lambda q: (c.move(tag, 0, p(12 * (1 - q) - state["y"])), state.update(y=12 * (1 - q))))
-        self.root.after(1400, lambda: c.delete(tag))
+        self.root.after(1400, lambda: c.winfo_exists() and c.delete(tag))   # the canvas may have been rebuilt since
 
     # ---- support panel ---------------------------------------------------------------------
     def _open_support(self) -> None:

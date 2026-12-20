@@ -27,7 +27,16 @@ FREE_SPACE_MARGIN = 200 * 1024 * 1024   # keep some room on the disk
 MAX_CHECK_BODY = 4 * 1024 * 1024
 MAX_TEXT = 100_000
 _ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-_PUBLIC_IMAGES = {"/logo.png": "logo-256.png", "/apple-touch-icon.png": "apple-touch-icon.png"}
+_PUBLIC_IMAGES = {"/logo.png": "logo-256.png", "/apple-touch-icon.png": "apple-touch-icon.png",
+                  "/logo-192.png": "logo-192.png", "/logo-512.png": "logo-512.png"}
+# Lets Android's "Add to Home screen" install the page as an app with our icon. No start_url, so the
+# installed app opens the exact address it was added from (including the phone's key).
+_MANIFEST = json.dumps({
+    "name": "ShutterShuttle", "short_name": "ShutterShuttle", "display": "standalone",
+    "background_color": "#FFF8EE", "theme_color": "#F59E0B",
+    "icons": [{"src": "/logo-192.png", "sizes": "192x192", "type": "image/png"},
+              {"src": "/logo-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}],
+}).encode()
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
@@ -146,6 +155,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not self._authorized(qs):
                 return self._send(403, b"Expired link", "text/plain")
             return self._serve_outgoing(url.path[5:], download=qs.get("dl") == ["1"], qs=qs)
+        if url.path == "/manifest.webmanifest":
+            return self._send(200, _MANIFEST, "application/manifest+json")
         if url.path in _PUBLIC_IMAGES:
             with open(os.path.join(_ASSETS, _PUBLIC_IMAGES[url.path]), "rb") as f:
                 return self._send(200, f.read(), "image/png")

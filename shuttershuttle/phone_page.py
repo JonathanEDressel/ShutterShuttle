@@ -16,6 +16,7 @@ PHONE_PAGE = r"""<!doctype html>
 <title>ShutterShuttle</title>
 <link rel="icon" href="/logo.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ShutterShuttle">
 <style>
@@ -210,6 +211,11 @@ PHONE_PAGE = r"""<!doctype html>
   .sharelink .go { background:linear-gradient(180deg,#4ADE80,var(--ok)); color:#fff; box-shadow:0 3px 0 #15803D; }
   .sharelink .go:active { transform:translateY(2px); box-shadow:0 1px 0 #15803D; }
   .sharelink .cp { background:#FEF3C7; color:var(--accent-dark); }
+  .lastsync { display:flex; gap:10px; align-items:center; margin:14px 0 12px; padding:10px 14px; border-radius:16px;
+              background:var(--card); font-size:13.5px; color:var(--muted); line-height:1.4; animation:dropin .5s ease; }
+  .lastsync[hidden] { display:none; }
+  .lastsync b { color:var(--ink); }
+  .lastsync .lsico { font-size:22px; }
   .speedtip { color:var(--muted); font-size:12.5px; line-height:1.45; text-align:center; margin:14px 8px 4px; }
   .speedtip b { color:var(--ink); }
   .tip { color:var(--muted); font-size:13px; margin-top:24px; line-height:1.5; text-align:center; }
@@ -255,6 +261,11 @@ PHONE_PAGE = r"""<!doctype html>
     </div>
   </section>
 
+  <div class="lastsync" id="lastSync" hidden>
+    <span class="lsico">🕘</span>
+    <span><b id="lsWhen"></b><br><span id="lsHow">Select everything since then, or even more: only the new ones are sent.</span></span>
+  </div>
+
   <label class="pick"><span class="cam">📸</span><span id="pickText">Choose photos &amp; videos</span>
     <input id="files" type="file" multiple accept="image/*,video/*">
   </label>
@@ -270,7 +281,7 @@ PHONE_PAGE = r"""<!doctype html>
 
   <div class="pin" id="pin" hidden>
     <span class="pinico">📌</span>
-    <span>Add this page to your <b>Home Screen</b> so it's one tap away next time: tap <b>Share</b> → <b>Add to Home Screen</b>.</span>
+    <span id="pinText">Add this page to your <b>Home Screen</b> so it's one tap away next time: tap <b>Share</b> → <b>Add to Home Screen</b>.</span>
     <button class="x" id="pinX" aria-label="Dismiss">✕</button>
   </div>
 
@@ -334,14 +345,16 @@ const params = new URLSearchParams(location.search), key = params.get("k") || ""
 // ---- secure (https) mode: needed for "Save to Photos" and keeping the screen on ----
 const TLS = "{{TLS}}" === "1";                                   // the PC can serve this page over https
 const SECURE = location.protocol === "https:" && window.isSecureContext;
-const CAN_SHARE = SECURE && !!navigator.canShare && (() => {
+const UA = navigator.userAgent, ANDROID = /Android/i.test(UA);
+const IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(UA));
+// Only iOS turns "share" into "Save to Photos". On Android, a plain download lands in the gallery, so we use that.
+const CAN_SHARE = SECURE && IOS && !!navigator.canShare && (() => {
   try { return navigator.canShare({ files: [new File(["x"], "x.jpg", { type: "image/jpeg" })] }); } catch { return false; }
 })();
 const store = (area, k, v) => { try { return v === undefined ? area.getItem(k) : v === null ? area.removeItem(k) : area.setItem(k, v); } catch { return null; } };
 const pageUrl = (scheme, basic) => { const u = new URL(location.href); u.protocol = scheme; u.searchParams.delete("basic"); if (basic) u.searchParams.set("basic", "1"); return u.href; };
 // ---- who is this phone? A random id plus a name the PC shows next to everything it sends ----
-const guessName = () => /iPad/.test(navigator.userAgent) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone"
-  : /Android/.test(navigator.userAgent) ? T("Android phone") : T("Phone");
+const guessName = () => /iPad/.test(UA) ? "iPad" : /iPhone/.test(UA) ? "iPhone" : ANDROID ? T("Android phone") : T("Phone");
 if (params.get("dev") && !store(localStorage, "ssDev")) {        // arrived from the basic page: keep the same identity
   store(localStorage, "ssDev", params.get("dev")); store(localStorage, "ssName", params.get("devname") || guessName());
 }
@@ -355,7 +368,7 @@ function goSecure() {
   const u = new URL(pageUrl("https:")); u.searchParams.set("dev", devId); u.searchParams.set("devname", devName);
   location.href = u.href;
 }
-if (TLS && location.protocol === "http:") {
+if (TLS && IOS && location.protocol === "http:") {
   if (params.get("basic") === "1") store(localStorage, "ssSecure", null);
   // Chose secure before on this phone? Go straight there (once per visit, so "Go Back" can't loop).
   else if (store(localStorage, "ssSecure") === "1" && !store(sessionStorage, "ssTried")) { store(sessionStorage, "ssTried", "1"); location.replace(pageUrl("https:")); }
@@ -363,14 +376,33 @@ if (TLS && location.protocol === "http:") {
 // Up to 6 files at a time (the browser's limit per site), but only 3 big videos at once.
 const MAX_PARALLEL = 6, MAX_BIG = 3, BIG = 20 * 1048576, MAX_TRIES = 4, KEEP_DONE_ROWS = 25, CHECK_CHUNK = 400;
 const $ = id => document.getElementById(id);
-if (/iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)))
-  $("speedTip").hidden = false;
+if (IOS) $("speedTip").hidden = false;
+if (ANDROID) $("inTip").innerHTML = T("Tap a photo, then <b>⬇ Download</b>. Downloads show up in your gallery, in the <b>Download</b> folder.");
 const input = $("files"), list = $("list"), summary = $("summary"), detail = $("detail"), pctEl = $("pct"),
       fill = $("fill"), rider = $("rider"), goal = $("goal"), retryBtn = $("retry"), pickText = $("pickText");
 const chips = { ok: $("chipOk"), dup: $("chipDup"), bad: $("chipBad") };
 const fresh = () => ({ count: 0, bytes: 0, sent: 0, up: 0, ok: 0, dup: 0, bad: 0, started: performance.now() });
 let stats = fresh(), queue = [], running = 0, runningBig = 0, failed = [], doneRows = [], frame = 0, wakeLock = null, waking = false;
 let shown = { ok: -1, dup: -1, bad: -1 }, celebrated = true, checking = false;
+
+// ---- "new since last sync": remember when this phone last sent photos, so a big re-selection only sends what's new ----
+const LANG = document.documentElement.lang || undefined;
+function showLastSync() {
+  let last = null;
+  try { last = JSON.parse(store(localStorage, "ssLastSync") || "null"); } catch {}
+  if (!last || !last.t) return;
+  const when = new Date(last.t), today = new Date(), yest = new Date(Date.now() - 864e5);
+  const time = when.toLocaleTimeString(LANG, { hour: "numeric", minute: "2-digit" });
+  const day = when.toDateString() === today.toDateString() ? T("today at {time}", { time })
+    : when.toDateString() === yest.toDateString() ? T("yesterday at {time}", { time })
+    : when.toLocaleDateString(LANG, { weekday: "short", month: "short", day: "numeric" }) + " · " + time;
+  $("lsWhen").textContent = T("Last sync: {when}", { when: day });
+  $("lastSync").hidden = false;
+}
+function rememberSync() {
+  if (stats.ok > 0) store(localStorage, "ssLastSync", JSON.stringify({ t: Date.now(), n: stats.ok }));
+  showLastSync();
+}
 
 const num = n => n.toLocaleString();
 const fmt = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
@@ -382,7 +414,7 @@ input.addEventListener("click", () => {
   if (!idle()) return;
   setMode("checking");
   summary.textContent = T("Opening your photos…");
-  detail.textContent = T("Big selections can take iOS a moment to prepare.");
+  detail.textContent = T("Big selections can take your phone a moment to prepare.");
   pctEl.textContent = "";
 });
 input.addEventListener("cancel", () => { if (idle()) { setMode(stats.count ? "done" : ""); render(); } });
@@ -508,8 +540,12 @@ function draw() {
   retryBtn.style.display = !busy && failed.length ? "block" : "none";
 
   if (busy) {
-    summary.textContent = T("Sending {done} / {count}", { done: num(done), count: num(stats.count) });
+    const newOnes = stats.count - stats.dup;
+    summary.textContent = stats.dup
+      ? T("Sending the {n} new ones · {done} / {n}", { n: num(newOnes), done: num(stats.ok + stats.bad) })
+      : T("Sending {done} / {count}", { done: num(done), count: num(stats.count) });
     let text = T("{sent} of {total}", { sent: fmt(stats.sent), total: fmt(stats.bytes) });
+    if (stats.dup) text = T("{n} already on your PC", { n: num(stats.dup) }) + " · " + text;
     const secs = (performance.now() - stats.started) / 1000, rate = stats.up / secs;
     if (secs > 4 && rate > 0) {
       const left = (stats.bytes - stats.sent) / rate;
@@ -522,7 +558,7 @@ function draw() {
     detail.textContent = stats.bad ? T("Some didn't make it. Tap Retry failed.")
       : allThere ? T("Your PC already had every one of these.")
       : T("{size} landed safely on your PC", { size: fmt(stats.up) }) + (stats.dup ? T(" · {n} were already there", { n: num(stats.dup) }) : "");
-    if (!celebrated) { celebrated = true; if (!stats.bad) confetti(); }
+    if (!celebrated) { celebrated = true; rememberSync(); if (!stats.bad) confetti(); }
   }
 }
 
@@ -717,7 +753,8 @@ function openViewer(it) {
       .then(() => { if (viewing === it) { dl.disabled = false; dl.textContent = kind === "file" ? T("Save") : T("Save to Photos"); } },
             () => { if (viewing === it) { dl.disabled = false; dl.textContent = T("⬇ Download"); } });
   } else {
-    $("vHint").textContent = kind === "image" ? T("Tap and hold the photo → Save to Photos")
+    $("vHint").textContent = ANDROID ? (kind === "file" ? fmt(it.size) : T("Tap ⬇ Download to save it to your gallery"))
+      : kind === "image" ? T("Tap and hold the photo → Save to Photos")
       : kind === "video" ? T("Download it, then in Files tap Share → Save Video") : fmt(it.size);
     dl.textContent = T("⬇ Download"); dl.disabled = false;
   }
@@ -790,7 +827,7 @@ async function downloadAll() {
 // Which mode are we in? Show the right hints and the way to switch.
 const modeLine = $("modeLine"), sheet = $("sheet");
 if (CAN_SHARE) $("inTip").innerHTML = T("Tap a photo → <b>Save to Photos</b>, or tap <b>Save all</b>.");
-if (TLS && location.protocol === "http:") {
+if (TLS && IOS && location.protocol === "http:") {
   $("secureCta").hidden = false;
   modeLine.hidden = false;
   modeLine.innerHTML = '<a href="#" id="toSecure"></a>';
@@ -809,6 +846,7 @@ if (TLS && location.protocol === "http:") {
   $("toBasic").href = pageUrl("http:", true);
 }
 pollOutbox();
+showLastSync();
 
 // ---- send text or a link to the PC ----
 $("textSend").onclick = async () => {
@@ -833,7 +871,11 @@ meEl.onclick = () => {
 };
 
 // ---- "Add to Home Screen" tip (the link stays the same between launches now) ----
-if (!navigator.standalone && !store(localStorage, "ssPinned")) $("pin").hidden = false;
+const INSTALLED = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+if (!INSTALLED && !store(localStorage, "ssPinned")) {
+  if (ANDROID) $("pinText").innerHTML = T("Add this page to your <b>Home screen</b> so it's one tap away next time: tap <b>⋮</b> → <b>Add to Home screen</b>.");
+  $("pin").hidden = false;
+}
 $("pinX").onclick = () => { $("pin").hidden = true; store(localStorage, "ssPinned", "1"); };
 
 // ---- share this page's link, so another phone (or this one, later) can open it without scanning ----
@@ -845,7 +887,7 @@ $("slText").onclick = async () => {
     try { await navigator.share({ title: "ShutterShuttle", text: shareMsg(), url: shareUrl() }); return; }
     catch (e) { if (e.name === "AbortError") return; }
   }
-  const sep = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? "&" : "?";   // iOS and Android spell sms: links differently
+  const sep = IOS ? "&" : "?";   // iOS and Android spell sms: links differently
   location.href = "sms:" + sep + "body=" + encodeURIComponent(shareMsg() + " " + shareUrl());
 };
 $("slCopy").onclick = () => copyText(shareUrl()).then(() => {

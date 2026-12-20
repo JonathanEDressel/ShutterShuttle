@@ -171,9 +171,8 @@ class SettingsPanel:
         right = tk.Frame(looks, bg=CARD)
         right.pack(side="right")
         tk.Label(right, text=_("Language"), font=(font, 10, "bold"), fg=INK, bg=CARD).pack(anchor="w", pady=(0, p(4)))
-        langs = [("auto", _("Auto"))] + list(i18n.LANGUAGES.items())
-        self.lang_pick = Segmented(right, app, langs, cfg.get("language", "auto"), app.set_language)
-        self.lang_pick.c.pack(anchor="w")
+        self.lang_pick = self._language_menu(right, cfg.get("language", "auto"))
+        self.lang_pick.pack(anchor="w", ipady=p(2))
 
         link = self._card(win)
         text = tk.Frame(link, bg=CARD)
@@ -212,6 +211,36 @@ class SettingsPanel:
         b.bind("<Enter>", lambda _e: b.configure(bg=CREAM_HOVER))
         b.bind("<Leave>", lambda _e: b.configure(bg=CREAM))
         return b
+
+    def _language_menu(self, parent, value: str) -> tk.Button:
+        """A drop-down button: "🌐 Français ▾" that opens a list of every language, each in its own name."""
+        p = lambda n: round(self.app.p(n))  # noqa: E731
+        system = i18n.LANGUAGES.get(i18n.system_choice(), "English")
+        label = (lambda v: f"🌐  {_('Auto')} ({system})  ▾" if v == "auto" else f"🌐  {i18n.LANGUAGES.get(v, v)}  ▾")
+        btn = self._button(parent, label(value), None)
+        btn.configure(font=(self.app.font, 9, "bold"), padx=p(12), width=0, anchor="w")
+        choice = tk.StringVar(value=value)
+        menu = tk.Menu(btn, tearoff=0, font=(self.app.font, 10), bg=CARD, fg=INK, activebackground=CREAM,
+                       activeforeground=INK, selectcolor=ACCENT_DARK, relief="flat", borderwidth=1)
+
+        def pick() -> None:
+            v = choice.get()
+            btn.configure(text=label(v))
+            self.app.root.after(10, lambda: self.app.set_language(v))
+        menu.add_radiobutton(label=f"{_('Auto')} ({system})", variable=choice, value="auto", command=pick)
+        menu.add_separator()
+        for code, name in i18n.LANGUAGES.items():
+            menu.add_radiobutton(label=name, variable=choice, value=code, command=pick)
+
+        def open_menu() -> None:
+            menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+        btn.configure(command=open_menu)
+        self.lang_menu = menu
+        return btn
 
     def _new_link(self) -> None:
         if messagebox.askyesno(config.APP_NAME, _("Make a new phone link?\n\nPhones that saved the old link (or "

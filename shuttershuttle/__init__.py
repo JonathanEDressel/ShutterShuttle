@@ -1,3 +1,3 @@
 """ShutterShuttle: send photos from your phone to a folder on your computer."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
