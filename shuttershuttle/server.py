@@ -422,7 +422,24 @@ class ShuttleServer:
         self.outbox: dict[str, dict] = {}   # files the PC is sharing with the phone, by random id
         self._httpd: _HTTPServer | None = None
 
+    def clean_leftovers(self) -> int:
+        """Removes half-received files left behind when the app was closed (or the PC shut down) mid-transfer.
+        Only run before the server starts, when nothing can be uploading."""
+        removed = 0
+        try:
+            for entry in os.scandir(self.folder):
+                if entry.is_file() and entry.name.startswith(".") and entry.name.endswith(".shuttle-part"):
+                    try:
+                        os.remove(entry.path)
+                        removed += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return removed
+
     def start(self, preferred_port: int = 8765, ssl_context: ssl.SSLContext | None = None) -> int:
+        self.clean_leftovers()
         last_error: OSError | None = None
         for port in (preferred_port, preferred_port + 1, preferred_port + 2, 0):
             try:

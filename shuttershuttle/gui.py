@@ -1460,13 +1460,23 @@ class App:
         except (tk.TclError, KeyError):
             return False
 
+    # One notification per transfer, once it's done: wait until nothing is uploading and nothing new has landed for a
+    # little while (a phone backing up hundreds of photos sends them back to back, with short gaps between files).
+    QUIET_MS = 12000
+
     def _notify_soon(self) -> None:
+        self.note["last"] = time.monotonic()
         if not self.note["due"]:
             self.note["due"] = True
-            self.root.after(2500, self._flush_notification)
+            self.root.after(self.QUIET_MS, self._flush_notification)
 
     def _flush_notification(self) -> None:
         n = self.note
+        quiet_for = (time.monotonic() - n.get("last", 0)) * 1000
+        if self.active or quiet_for < self.QUIET_MS:
+            self.root.after(max(1000, int(self.QUIET_MS - quiet_for)) if not self.active else 3000,
+                            self._flush_notification)
+            return
         if n["count"]:
             who = _(" from {phones}", phones=", ".join(sorted(n["phones"]))) if n["phones"] else ""
             what = plural(n["count"], "1 photo landed", "{n} photos landed")
